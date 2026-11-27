@@ -56,6 +56,9 @@ export default function DashboardPage() {
   const { productos, origen } = useProductos();
 
   const [periodo, setPeriodo] = useState<PeriodoDashboard>("30d");
+  const [fechaDesde, setFechaDesde] = useState<string>("");
+  const [fechaHasta, setFechaHasta] = useState<string>("");
+  const [compararPeriodoAnterior, setCompararPeriodoAnterior] = useState<boolean>(false);
   const [ventas, setVentas] = useState<VentaHistorial[]>([]);
   const [cargandoVentas, setCargandoVentas] = useState(true);
   const [error, setError] = useState("");
@@ -110,8 +113,13 @@ export default function DashboardPage() {
         productos,
         periodo,
         ahora: actualizadoEn ?? new Date(),
+        rangoPersonalizado:
+          periodo === "personalizado" && fechaDesde && fechaHasta
+            ? { desde: fechaDesde, hasta: fechaHasta }
+            : undefined,
+        compararPeriodoAnterior,
       }),
-    [ventas, productos, periodo, actualizadoEn],
+    [ventas, productos, periodo, actualizadoEn, fechaDesde, fechaHasta, compararPeriodoAnterior],
   );
 
   const conMovimiento = datos.rotacion.filter((producto) => producto.unidadesVendidas > 0);
@@ -179,7 +187,18 @@ export default function DashboardPage() {
         </div>
 
         <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center">
-          <SelectorPeriodo periodo={periodo} onCambiar={setPeriodo} />
+          <SelectorPeriodo
+            periodo={periodo}
+            onCambiar={setPeriodo}
+            fechaDesde={fechaDesde}
+            fechaHasta={fechaHasta}
+            onCambiarRangoPersonalizado={(desde, hasta) => {
+              setFechaDesde(desde);
+              setFechaHasta(hasta);
+            }}
+            compararPeriodoAnterior={compararPeriodoAnterior}
+            onToggleComparar={setCompararPeriodoAnterior}
+          />
           <Button
             variant="secondary"
             onClick={() => void actualizar()}
@@ -366,7 +385,10 @@ export default function DashboardPage() {
               titulo="Rotación de stock"
               descripcion={`Top ${TOP_ROTACION} por índice de rotación · ${rangoTexto}`}
             >
-              <GraficoRotacionStock datos={datos.rotacion} />
+              <GraficoRotacionStock
+                datos={datos.rotacion}
+                comparacion={datos.comparacionRotacion}
+              />
             </PanelDashboard>
 
             <PanelDashboard

@@ -19,30 +19,20 @@ interface Atajo {
 }
 
 const ATAJOS: Atajo[] = [
-  // Navegación y Ayuda
-  {
-    tecla: "F1",
-    descripcion: "Abrir / Cerrar esta guía interactiva de atajos",
-    categoria: "Navegación y Ayuda",
-  },
-  {
-    tecla: "Esc",
-    descripcion: "Cerrar modal abierto, limpiar buscador o cancelar acción",
-    categoria: "Navegación y Ayuda",
-  },
-  {
-    tecla: "F3",
-    descripcion: "Enfocar el buscador predictivo de productos / código de barras",
-    categoria: "Operación de Venta",
-  },
+  // Operación de Venta
   {
     tecla: "F2",
-    descripcion: "Buscar o asociar cliente a la venta (por Cédula / NIT)",
+    descripcion: "Procesar cobro / Confirmar venta",
     categoria: "Operación de Venta",
   },
   {
     tecla: "F4",
-    descripcion: "Proceder al cobro y Confirmar Venta (F4 o F9)",
+    descripcion: "Enfocar el buscador predictivo de SKU / Producto",
+    categoria: "Operación de Venta",
+  },
+  {
+    tecla: "F3",
+    descripcion: "Buscar o asociar cliente a la venta (por Cédula / NIT)",
     categoria: "Operación de Venta",
   },
   {
@@ -50,15 +40,22 @@ const ATAJOS: Atajo[] = [
     descripcion: "Acceso rápido a Anular la última venta registrada",
     categoria: "Operación de Venta",
   },
+  // Control de Canasta
+  {
+    tecla: "Esc",
+    descripcion: "Limpiar y vaciar carrito / canasta (o cerrar modales)",
+    categoria: "Control de Canasta",
+  },
   {
     tecla: "Enter",
     descripcion: "En buscador: agregar producto o procesar código de barras escaneado",
     categoria: "Control de Canasta",
   },
+  // Navegación y Ayuda
   {
-    tecla: "Supr / Del",
-    descripcion: "Vaciar la canasta de compras actual (con confirmación)",
-    categoria: "Control de Canasta",
+    tecla: "F1",
+    descripcion: "Abrir / Cerrar esta guía interactiva de atajos",
+    categoria: "Navegación y Ayuda",
   },
 ];
 
