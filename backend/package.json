@@ -4,7 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "jest",
+    "test": "jest --runInBand",
+    "test:pos": "jest tests/sales.pos.test.js --runInBand",
     "test:integracion": "node -r dotenv/config --test \"tests/integracion/*.test.js\"",
     "start": "node index.js",
     "dev": "nodemon -r dotenv/config index.js"
@@ -32,9 +33,13 @@
     "dotenv": "^18.0.7",
     "jest": "^30.5.2",
     "nodemon": "^3.1.14",
-    "supertest": "^7.3.1"
+    "supertest": "^7.3.2"
   },
   "jest": {
+    "testEnvironment": "node",
+    "setupFiles": [
+      "./tests/jest.setup.js"
+    ],
     "testPathIgnorePatterns": [
       "/node_modules/",
       "/tests/integracion/"

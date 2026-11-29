@@ -312,7 +312,6 @@ app.post('/api/auth/login', async (req, res) => {
 
         res.status(200).json({
             message: "Autenticación exitosa",
-            token: token,
             user: {
                 id: usuario.id_usuario,
                 email: usuario.correo,
@@ -385,8 +384,36 @@ app.use((req, res, next) => {
 // 2. Middleware Global de Manejo de Errores (DEBE SER EL ÚLTIMO app.use)
 app.use(errorHandler);
 
-// Tarea programada de medianoche: pedidos vencidos (SCRUM-69)
-iniciarAuditoriaPedidos();
+// Arranque del servidor y cron jobs solo cuando se ejecuta directamente (no al importar en Jest)
+if (require.main === module) {
+    // Tareas programadas: pedidos vencidos a medianoche (SCRUM-69) y auditoría
+    // del Kardex a las 00:30 (SCRUM-169)
+    iniciarAuditoriaPedidos();
+    iniciarAuditoriaKardex();
+
+    const servidor = app.listen(port, () => {
+        console.log(`Servidor de inventario corriendo en http://localhost:${port}`);
+        // Reportes listos antes de la primera visita a la consola (SCRUM-168).
+        // REPORTES_PRECALENTAR=false lo desactiva (por ejemplo, en pruebas).
+        if (process.env.REPORTES_PRECALENTAR !== 'false') {
+            setTimeout(() => precalentarReportes(), 5000).unref();
+        }
+    });
+
+    // Apagado ordenado (SCRUM-173): Render y Docker envían SIGTERM antes de
+    // reemplazar el contenedor. Se dejan de aceptar conexiones, se terminan las
+    // peticiones en curso (una venta a medias nunca se corta) y se cierran las
+    // conexiones a la base. Si algo se demora más de 10 s, se sale igual.
+    function apagar(senal) {
+        console.log(`${senal} recibido: cerrando el servidor...`);
+        setTimeout(() => process.exit(1), 10000).unref();
+        servidor.close(() => {
+            pool.end().finally(() => process.exit(0));
+        });
+    }
+    process.once('SIGTERM', () => apagar('SIGTERM'));
+    process.once('SIGINT', () => apagar('SIGINT'));
+}
 
 // Arranque del servidor y cron jobs solo cuando se ejecuta directamente (no al importar en Jest)
 if (require.main === module) {
