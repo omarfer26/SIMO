@@ -81,8 +81,12 @@ docker compose exec api node tools/crear-admin.js "Ramón Machuca" ramondavidmc@
 Comprobar la API desde la Mac:
 
 ```bash
-curl http://localhost:3000/api/health
+curl 'http://localhost:3000/api/health?db=1'
 ```
+
+`/api/health` sin parámetros no consulta la base (es el que usan Docker y Render cada
+pocos segundos); con `?db=1` verifica también la conexión. Ver el incidente del 20/11/2026
+en `DRP.md` (E6).
 
 ## 4. Operación diaria
 
@@ -141,8 +145,11 @@ docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d simo_retail -v 
 ### Respaldos en GitHub Actions (no dependen de esta Mac)
 
 `.github/workflows/respaldo-neon.yml` respalda Neon todos los días a las 03:00 desde los
-servidores de GitHub: `pg_dump`, verificación con `pg_restore --list`, cifrado AES-256
-(el repositorio puede ser público) y artefacto de la ejecución guardado 14 días.
+servidores de GitHub: `pg_dump`, verificación con `pg_restore --list`, **prueba de
+restauración** en una base PostgreSQL limpia con auditoría estricta del inventario, suma
+SHA-256, cifrado AES-256 (el repositorio puede ser público) y artefacto guardado 14 días.
+
+> Al 19/11/2026 todas sus ejecuciones fallan porque faltan los secretos del paso 1.
 
 Requisitos (los configura quien administra el repositorio):
 
@@ -157,16 +164,25 @@ Para restaurar: descargar el artefacto de la ejecución (Actions > ejecución > 
 descomprimir el .zip y descifrar:
 
 ```bash
-openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in simo_neon_AAAAMMDD_HHMM.dump.enc -out simo_neon.dump
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in simo_neon_AAAAMMDD_HHMM.dump.enc -out simo_neon_AAAAMMDD_HHMM.dump
+```
+
+```bash
+sha256sum -c simo_neon_AAAAMMDD_HHMM.dump.sha256
 ```
 
 Después usar `restaurar.sh` como se indica abajo (o `pg_restore` sobre una rama nueva de Neon).
 
 ### Restaurar un respaldo
 
-`backup/restaurar.sh` restaura en **una sola transacción** (si algo falla, la base queda
-como estaba) y al final verifica: cuenta filas de las tablas principales y audita el
-Kardex con `fn_validar_kardex()`.
+> El procedimiento completo ante cada tipo de desastre, con objetivos RPO/RTO, roles y
+> simulacros, está en el **plan DRP: [DRP.md](DRP.md)** (SCRUM-171).
+
+`backup/restaurar.sh` comprueba la suma SHA-256 del respaldo, restaura en **una sola
+transacción** (si algo falla, la base queda como estaba) y al final verifica: cuenta filas
+de las tablas principales y audita el inventario con `sp_auditar_kardex(p_estricto => true)`.
+Termina con error (código 3) si el inventario restaurado no cuadra. Con `SIMO_APP_PASSWORD`
+definida y el repositorio disponible, también recrea los permisos del rol `simo_app`.
 
 **Prueba de restauración** (recomendada una vez por sprint): restaurar el último respaldo
 de Neon en una base local vacía y revisar la verificación.
@@ -197,7 +213,7 @@ docker compose start api
 nueva (Branches > Create branch), restaurar allí con su cadena de conexión y, una vez
 verificada, apuntar la API a esa rama. Restaurar directamente sobre la rama principal
 exige `SIMO_REEMPLAZAR=si` y `SIMO_CONFIRMAR_NEON=si`. Neon además guarda su propio
-historial (restauración a un punto en el tiempo) según el plan del proyecto.
+historial (restauración a un punto en el tiempo): en el proyecto `retail`, 6 horas.
 
 ### Empezar de cero (borra TODOS los datos)
 
@@ -229,7 +245,7 @@ Variables mínimas para correr la API en otro servidor (o en un servicio como Re
 | Variable | Valor |
 |---|---|
 | `DATABASE_URL` | cadena de Neon del rol `simo_app` con el host `-pooler` y `sslmode=require` |
-| `JWT_SECRET` | clave larga y aleatoria (si falta se usa la de desarrollo) |
+| `JWT_SECRET` | **obligatoria**: 32 caracteres o más, aleatoria. En producción la API no arranca sin ella (SCRUM-173) |
 | `JWT_EXPIRES_IN` | opcional, por defecto `30m` |
 | `PORT` | puerto HTTP, por defecto 3000 |
 
@@ -241,3 +257,91 @@ La API se conecta con `simo_app` (mínimo privilegio: no puede modificar el Kard
 auditoría). Las migraciones nuevas se aplican con el dueño de la base:
 `DATABASE_URL=<cadena directa del dueño> sh db/neon/aplicar.sh` y después se vuelve a
 correr `db/roles/001_rol_aplicacion.sql` para dar permisos a `simo_app` sobre lo nuevo.
+
+## Integración y despliegue continuos (SCRUM-172)
+
+`.github/workflows/ci.yml` corre en **cada Pull Request** y en cada push a `main`,
+`back-end` y `front-end`. Un PR solo se debe aprobar con todas las verificaciones en verde.
+
+| Trabajo | Qué comprueba |
+|---|---|
+| Base de datos y API | `backend/scripts/verificar_base.sh` sobre un PostgreSQL 18 limpio: migraciones y seed, **segunda aplicación** de las migraciones (deben poder re-ejecutarse), rol `simo_app`, 251 pruebas SQL, `sp_auditar_kardex` estricto, población masiva de 5.000 ventas y nueva auditoría. Luego las pruebas de integración (la API real conectada como `simo_app`) y Jest |
+| Frontend | `npm run build` de Next.js (incluye la revisión de tipos). ESLint se ejecuta pero **no bloquea** hasta que se corrijan los 3 errores existentes |
+| Despliegue a producción | Solo en push a `main` y si los dos anteriores pasaron. Ver abajo |
+
+La misma verificación de la base se corre en local con Docker (desde `backend/`, contra
+un PostgreSQL de pruebas; crea y borra las bases `simo_ci` y `simo_ci_carga`):
+
+```bash
+docker run --rm --network <red> -e PG_ADMIN_URL=postgres://postgres:CLAVE@<host>:5432 -e APP_PASSWORD=<clave> -v "$PWD:/b" -w /b postgres:18-alpine sh scripts/verificar_base.sh
+```
+
+### Despliegue automático
+
+Al llegar un cambio a `main`, el trabajo *Despliegue a producción* (entorno `produccion`
+de GitHub, nunca dos a la vez):
+
+1. Aplica las migraciones en Neon con `db/neon/aplicar.sh` y renueva los permisos de `simo_app`.
+2. Audita el inventario de producción con `sp_auditar_kardex` estricto: **si no cuadra, se detiene**.
+3. Pide a Render que despliegue la API (Deploy Hook).
+4. Espera a que `GET /api/health` informe el commit nuevo en `version` (Render lo publica en
+   `RENDER_GIT_COMMIT`) y falla si no ocurre en 15 minutos.
+
+Configuración (Settings > Secrets and variables > Actions; la hace quien administra el repositorio):
+
+| Nombre | Tipo | Valor |
+|---|---|---|
+| `NEON_MIGRACIONES_URL` | Secreto | Cadena **directa** (sin `-pooler`) del rol dueño de Neon |
+| `SIMO_APP_PASSWORD` | Secreto | Contraseña actual de `simo_app` (la misma de la `DATABASE_URL` de la API) |
+| `RENDER_DEPLOY_HOOK` | Secreto | Render > servicio de la API > Settings > Deploy Hook |
+| `API_URL` | Variable | URL pública de la API, p. ej. `https://simo-api.onrender.com` |
+
+Sin un secreto, el paso correspondiente se salta con un aviso en la ejecución (no falla).
+En Render, el despliegue automático por push se desactiva (`autoDeploy: false`) para que la
+API solo se despliegue después de pasar las pruebas. El frontend se publica con la
+integración de Git de su proveedor (Vercel).
+
+## Contenedores de producción y Render (SCRUM-173)
+
+La API de producción es **una sola imagen** (`backend/Dockerfile`: Node 22 Alpine, solo
+dependencias de producción, usuario sin privilegios) que se usa igual en dos lugares:
+
+| Dónde | Archivo | Base de datos |
+|---|---|---|
+| Render (producción) | `render.yaml` (Blueprint, `runtime: docker`, región Ohio = us-east-2 como Neon) | Neon, rol `simo_app`, host `-pooler` |
+| Cualquier servidor con Docker (verificación previa o respaldo si Render falla) | `docker-compose.prod.yml` | La misma de Neon |
+
+**Crear el servicio en Render** (una vez): New > Blueprint > repositorio `SIMO`. Render pide
+`DATABASE_URL` y genera `JWT_SECRET`. Luego copiar el Deploy Hook del servicio al secreto
+`RENDER_DEPLOY_HOOK` de GitHub y la URL pública a la variable `API_URL` (SCRUM-172).
+
+**Con Docker Compose** (desde la raíz; `.env.prod` nunca se sube):
+
+```bash
+cp .env.prod.example .env.prod
+```
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build --wait
+```
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.prod --profile migraciones run --rm migraciones
+```
+
+El último comando aplica en Neon las migraciones pendientes, renueva los permisos de
+`simo_app` y audita el inventario (lo mismo que hace el despliegue automático).
+
+El contenedor queda endurecido: sistema de archivos de **solo lectura**, sin capacidades
+de Linux, sin escalada de privilegios, 512 MB de memoria y 1 CPU (como el plan de Render),
+registros rotados y comprobación de salud cada 30 s. Al recibir `SIGTERM` (Render y Docker
+lo envían antes de reemplazar el contenedor) la API deja de aceptar conexiones, termina
+las peticiones en curso y cierra las conexiones a la base.
+
+| Variable | Obligatoria | Valor |
+|---|---|---|
+| `DATABASE_URL` | Sí | Neon, rol `simo_app`, host `-pooler`, `sslmode=require` |
+| `JWT_SECRET` | Sí | 32+ caracteres aleatorios: `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"` |
+| `JWT_EXPIRES_IN`, `TRUST_PROXY`, `RATE_LIMIT_MAX` | No | `30m`, `1`, `100` |
+| `APP_VERSION` | No | Versión que informa `/api/health` (Render usa `RENDER_GIT_COMMIT`) |
+| `NEON_MIGRACIONES_URL`, `SIMO_APP_PASSWORD` | Solo perfil `migraciones` | Cadena directa del dueño y contraseña de `simo_app` |

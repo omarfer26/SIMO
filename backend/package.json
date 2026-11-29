@@ -4,7 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "jest",
+    "test": "jest --runInBand",
+    "test:pos": "jest tests/sales.pos.test.js --runInBand",
     "test:integracion": "node -r dotenv/config --test \"tests/integracion/*.test.js\"",
     "start": "node index.js",
     "dev": "nodemon -r dotenv/config index.js"
@@ -14,6 +15,8 @@
   "license": "ISC",
   "dependencies": {
     "bcrypt": "^6.0.0",
+    "compression": "^1.8.1",
+    "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "exceljs": "^4.4.0",
     "express": "^5.3.0",
@@ -23,15 +26,20 @@
     "node-cron": "^4.6.0",
     "pdfkit": "^0.20.2",
     "pg": "^8.23.1",
+    "swagger-ui-express": "^5.0.1",
     "xss-clean": "^0.1.4"
   },
   "devDependencies": {
     "dotenv": "^18.0.7",
     "jest": "^30.5.2",
     "nodemon": "^3.1.14",
-    "supertest": "^7.3.1"
+    "supertest": "^7.3.2"
   },
   "jest": {
+    "testEnvironment": "node",
+    "setupFiles": [
+      "./tests/jest.setup.js"
+    ],
     "testPathIgnorePatterns": [
       "/node_modules/",
       "/tests/integracion/"

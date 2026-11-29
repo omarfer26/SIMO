@@ -57,6 +57,8 @@ deploy/backups/
 # índice con `git rm -r --cached .qoder` (siguen en el disco).
 .qoder/
 
+# Plantilla sin secretos de docker-compose.prod.yml (SCRUM-173)
+!.env.prod.example
 
 #Ignore vscode AI rules
 .github\instructions\codacy.instructions.md

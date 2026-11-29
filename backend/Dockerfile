@@ -6,11 +6,11 @@ ENV NODE_ENV=production
 # Establecer el directorio de trabajo dentro del contenedor
 WORKDIR /usr/src/app
 
-# Copiar package.json y package-lock.json primero para aprovechar la caché de capas
+# Copiar manifests primero para aprovechar la caché de capas
 COPY package*.json ./
 
-# Instalar solo dependencias de producción, exactamente las del package-lock
-RUN npm ci --omit=dev
+# npm install sincroniza el lockfile existente con las dependencias de runtime declaradas
+RUN npm install --omit=dev
 
 # Copiar el resto del código de la aplicación
 COPY . .
