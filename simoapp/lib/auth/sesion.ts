@@ -12,6 +12,7 @@
 // quien decide qué puede hacer cada uno es el token, en el backend.
 
 import { borrarCanastaGuardada } from "@/lib/ventas/canastaGuardada";
+import { esRolValido } from "./permisos";
 import type { CodigoRol, SesionIniciada } from "./tipos";
 
 // El backend firma el JWT con 30 minutos de vida (RNF-05); la cookie dura lo mismo.
@@ -66,12 +67,18 @@ export function leerIdUsuario(): number | null {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
+// (Camilo, 2026-11-10) — Nombre del usuario con sesión abierta, o null si
+// no se sabe (sesión abierta antes de este cambio).
+export function leerNombreUsuario(): string | null {
+  return leerCookie("userName") || null;
+}
+
 // SCRUM-57 (Camilo) — Rol de la sesión abierta, o null si no hay. Solo sirve
 // para esconder botones que el backend le negaría a ese rol (un 403 cierra
 // la sesión, ver apiClient.ts); quien da el permiso sigue siendo el token.
 export function leerRol(): CodigoRol | null {
   const rol = leerCookie("role");
-  return rol === "ADMIN" || rol === "GERENTE" || rol === "INVENTARIO" || rol === "VENDEDOR" ? rol : null;
+  return esRolValido(rol) ? rol : null;
 }
 
 /**

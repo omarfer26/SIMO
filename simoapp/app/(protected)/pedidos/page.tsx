@@ -3,8 +3,9 @@
 // SCRUM-125 (Camilo) — Página de Gestión de Pedidos. Antes solo tenía el
 // título; ahora:
 //  - Tabla con la lista de pedidos (DataTable de components/ui), del más
-//    reciente al más antiguo. Por ahora con datos de prueba: ver
-//    lib/pedidos/pedidosService.ts para pasar a la API real.
+//    reciente al más antiguo. Los datos vienen de la API real (/api/orders);
+//    el mock de lib/pedidos/pedidosService.ts queda solo si se activa
+//    NEXT_PUBLIC_PEDIDOS_MOCK=true.
 //  - Filtro por rango de fechas Desde / Hasta arriba de la tabla
 //    (components/pedidos/FiltroFechasPedidos.tsx). La tabla se actualiza
 //    apenas se elige una fecha, sin botón "Buscar". Filtra por la fecha de
@@ -42,6 +43,12 @@ import Button from "@/components/ui/Button";
 import DataTable, { type ColumnaTabla } from "@/components/ui/DataTable";
 import { Modal } from "@/components/ui/Modal";
 import { Skeleton } from "@/components/ui/Skeleton";
+import {
+  estadosPermitidosPedido,
+  puedeCancelarPedido,
+  puedeConvertirPedido,
+  puedeRegistrarPedido,
+} from "@/lib/auth/permisos";
 import { leerRol } from "@/lib/auth/sesion";
 import {
   PEDIDOS_USAN_MOCK,
@@ -131,15 +138,19 @@ export default function PedidosPage() {
   // SCRUM-59 — Pedido entregado que se está convirtiendo en venta; null = modal cerrado.
   const [pedidoAConvertir, setPedidoAConvertir] = useState<Pedido | null>(null);
 
-  // Solo se lee cuando la lista ya llegó (en el navegador), porque el rol
-  // está en una cookie. Inventario recibiría un 403, que cierra la sesión.
-  const puedeRegistrar = lista.tipo === "lista" && leerRol() !== "INVENTARIO";
-  // SCRUM-59 — Convertir en venta lo permiten los mismos roles (backend, SCRUM-62).
-  const puedeConvertir = puedeRegistrar;
-  // HU-10 — Solo Vendedor, Gerente y Administrador mueven el ciclo de estados.
-  // Inventario consulta los pedidos (los necesita para alistar) pero no los
-  // avanza ni los cancela: el backend le responde 403.
-  const puedeGestionar = puedeRegistrar;
+  // EP-04 — La matriz de lib/auth/permisos.ts decide quién opera el ciclo: el
+  // Vendedor registra, avanza, cancela y convierte; el Encargado de Inventario
+  // solo alista (pasa a preparación y marca listo); el Administrador y el
+  // Gerente únicamente consultan. El rol está en una cookie, que en el
+  // servidor no existe, así que se lee cuando la lista ya llegó (en el
+  // navegador).
+  const rol = lista.tipo === "lista" ? leerRol() : null;
+  const puedeRegistrar = puedeRegistrarPedido(rol);
+  // SCRUM-59 — Convertir en venta es del Vendedor, igual que en el backend.
+  const puedeConvertir = puedeConvertirPedido(rol);
+  // Estados a los que este rol puede mover un pedido (vacío = solo lectura).
+  const estadosPermitidos = estadosPermitidosPedido(rol);
+  const puedeCancelar = puedeCancelarPedido(rol);
 
   const pedidosFiltrados =
     lista.tipo === "lista" ? filtrarPorFechas(lista.pedidos, rango) : [];
@@ -176,8 +187,9 @@ export default function PedidosPage() {
       });
 
       // HU-10 — Con la API real el stock lo mueve la base en la misma
-      // transacción (fn_salida_pedido / fn_reverso_pedido), así que solo hay
-      // que refrescar el catálogo. El mock vive en memoria y se ajusta aquí.
+      // transacción del cambio de estado (fn_cambiar_estado_pedido, migraciones
+      // 016 y 018), así que solo hay que refrescar el catálogo. El mock vive en
+      // memoria y se ajusta aquí.
       let mensajeExtra = "";
       if (PEDIDOS_USAN_MOCK) {
         const lineas = pedidoActual?.lineas ?? [];
@@ -231,6 +243,9 @@ export default function PedidosPage() {
       );
       setTimeout(() => setAvisoExito(null), 4000);
     } catch (err: unknown) {
+      // SCRUM-159 (Camilo) — La cancelación muestra el error en su propio
+      // panel de confirmación (LineaTiempoPedido), sin cerrarlo.
+      if (nuevoEstado === "CANCELADO") throw err;
       alert(mensajeErrorCambioEstado(err));
     }
   };
@@ -473,7 +488,7 @@ export default function PedidosPage() {
                 onSeleccionarPedido={(p) => setPedidoSeleccionado(p)}
                 pedidoSeleccionadoId={pedidoSeleccionado?.id}
                 onConvertirEnVenta={puedeConvertir ? abrirConversion : undefined}
-                puedeGestionar={puedeGestionar}
+                estadosPermitidos={estadosPermitidos}
               />
             )}
 
@@ -577,9 +592,11 @@ export default function PedidosPage() {
 
             {/* Línea de Tiempo Interactiva */}
             <LineaTiempoPedido
+              key={pedidoSeleccionado.id}
               pedido={pedidoSeleccionado}
               onCambiarEstado={manejarCambiarEstado}
-              disabled={!puedeGestionar}
+              estadosPermitidos={estadosPermitidos}
+              permiteCancelar={puedeCancelar}
             />
 
             {/* SCRUM-59 — Pedido entregado: su venta, o el botón para convertirlo */}

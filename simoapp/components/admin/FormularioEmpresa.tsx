@@ -16,11 +16,14 @@ import Button from "@/components/ui/Button";
 import InputText from "@/components/ui/InputText";
 import FileUpload from "./FileUpload";
 import PrevisualizacionEncabezadoPdf from "./PrevisualizacionEncabezadoPdf";
+import { mensajeErrorEmpresa } from "@/lib/empresa/empresaService";
 
 interface FormularioEmpresaProps {
   empresa: Empresa;
   onCerrar: () => void;
-  onGuardar: (empresa: Empresa) => void;
+  /** (Camilo, 2026-11-10) — Ahora guarda en el backend: si falla, lanza y
+   *  el formulario muestra el error sin cerrarse. */
+  onGuardar: (empresa: Empresa) => Promise<void> | void;
 }
 
 type CamposTexto = "razonSocial" | "nit" | "telefono" | "direccion";
@@ -62,7 +65,10 @@ export default function FormularioEmpresa({
     });
   }
 
-  function manejarSubmit(e: React.FormEvent<HTMLFormElement>) {
+  const [enviando, setEnviando] = useState(false);
+  const [errorGuardar, setErrorGuardar] = useState("");
+
+  async function manejarSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
     const nuevosErrores: Partial<Record<CamposTexto, string>> = {};
@@ -79,11 +85,19 @@ export default function FormularioEmpresa({
       return;
     }
 
-    onGuardar({
-      ...valores,
-      logoUrl: archivoLogo ? URL.createObjectURL(archivoLogo) : logoActual,
-    });
-    onCerrar();
+    setEnviando(true);
+    setErrorGuardar("");
+    try {
+      await onGuardar({
+        ...valores,
+        logoUrl: archivoLogo ? URL.createObjectURL(archivoLogo) : logoActual,
+      });
+      onCerrar();
+    } catch (error) {
+      setErrorGuardar(mensajeErrorEmpresa(error));
+    } finally {
+      setEnviando(false);
+    }
   }
 
   return (
@@ -190,11 +204,52 @@ export default function FormularioEmpresa({
             />
           </div>
 
-          <div className="flex justify-end gap-3 border-t border-zinc-100 pt-4 dark:border-zinc-800 lg:col-span-12">
+          <InputText
+            id="razonSocial"
+            label="Razón Social"
+            required
+            value={valores.razonSocial}
+            error={errores.razonSocial}
+            onChange={(e) => actualizarCampo("razonSocial", e.target.value)}
+          />
+          <InputText
+            id="nit"
+            label="NIT"
+            required
+            value={valores.nit}
+            error={errores.nit}
+            onChange={(e) => actualizarCampo("nit", e.target.value)}
+          />
+          <InputText
+            id="telefono"
+            label="Teléfono"
+            required
+            value={valores.telefono}
+            error={errores.telefono}
+            onChange={(e) => actualizarCampo("telefono", e.target.value)}
+          />
+          <InputText
+            id="direccion"
+            label="Dirección"
+            required
+            value={valores.direccion}
+            error={errores.direccion}
+            onChange={(e) => actualizarCampo("direccion", e.target.value)}
+          />
+
+          {errorGuardar && (
+            <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+              {errorGuardar}
+            </p>
+          )}
+
+          <div className="flex justify-end gap-3 pt-2">
             <Button variant="secondary" onClick={onCerrar}>
               Cancelar
             </Button>
-            <Button type="submit">Guardar cambios</Button>
+            <Button type="submit" disabled={enviando}>
+              {enviando ? "Guardando..." : "Guardar cambios"}
+            </Button>
           </div>
         </form>
       </div>

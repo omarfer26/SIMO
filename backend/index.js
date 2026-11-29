@@ -385,6 +385,9 @@ app.use((req, res, next) => {
 // 2. Middleware Global de Manejo de Errores (DEBE SER EL ÚLTIMO app.use)
 app.use(errorHandler);
 
+// Tarea programada de medianoche: pedidos vencidos (SCRUM-69)
+iniciarAuditoriaPedidos();
+
 // Arranque del servidor y cron jobs solo cuando se ejecuta directamente (no al importar en Jest)
 if (require.main === module) {
     // Tareas programadas: pedidos vencidos a medianoche (SCRUM-69) y auditoría

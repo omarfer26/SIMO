@@ -13,10 +13,12 @@
 // abrir la app se le pide al backend (GET /api/products), que la lee de la
 // base de datos. Los nombres que llegan son los de la tabla `productos`
 // (sku, stock_total, stock_minimo_bodega...) y `aProducto` los convierte a
-// los que usa el frontend. Los datos de prueba solo se usan como respaldo
-// si el backend no responde, y en ese caso `origen` vale "respaldo" para
-// que la pantalla lo avise. Cuando el GET funcione de forma estable, se
-// puede borrar productos.mock.ts y ese respaldo.
+// los que usa el frontend.
+//
+// (Camilo, 2026-11-10) — Ya no hay respaldo con productos de prueba: si el
+// backend no responde, la lista queda vacía y `origen` vale "error" para
+// que cada pantalla avise que no se pudo traer el inventario real (y ofrezca
+// reintentar con refrescarProductos).
 
 import {
   createContext,
@@ -32,15 +34,23 @@ import type { Categoria, Producto } from "./tipos";
 
 type ProductoNuevo = Omit<Producto, "id" | "stockActual" | "stockBodega" | "stockAlmacen" | "estado">;
 
+// SCRUM-155 (Camilo) — Resultado de crear un producto. Antes la función no
+// devolvía nada: si el backend lo rechazaba salía un alert() y el formulario
+// igual mostraba "¡Éxito!". Ahora dice si se guardó y, si no, por qué y en
+// qué campo (para pintar el error debajo de ese campo).
+export type ResultadoAgregarProducto =
+  | { ok: true }
+  | { ok: false; mensaje: string; campo?: "codigo" | "precioVenta" };
+
 // De dónde salió la lista que se está mostrando.
-export type OrigenProductos = "cargando" | "backend" | "respaldo";
+export type OrigenProductos = "cargando" | "backend" | "error";
 
 interface ProductosContextValue {
   productos: Producto[];
   origen: OrigenProductos;
   /** Momento del último GET /products que sí respondió (null si aún no hay). */
   ultimaSincronizacion: Date | null;
-  agregarProducto: (datos: ProductoNuevo) => Promise<void>;
+  agregarProducto: (datos: ProductoNuevo) => Promise<ResultadoAgregarProducto>;
   descontarStock: (vendidos: { id: number; cantidad: number }[]) => void;
   reponerStock: (devueltos: { id: number; cantidad: number }[]) => void;
   actualizarUbicaciones: (id: number, saldoBodega: number, saldoAlmacen: number) => void;
@@ -58,6 +68,15 @@ const ProductosContext = createContext<ProductosContextValue | null>(null);
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
 
+// (Ramón, integración Sprint 3) — /api/products ahora exige sesión: antes
+// cualquiera podía crear productos y leer los precios de compra sin iniciar
+// sesión. Se envía el mismo token que usa apiClient. El backend le devuelve
+// precio_compra = null al Vendedor (costo confidencial).
+function cabecerasSesion(): Record<string, string> {
+  const token = leerToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 // Fila de producto tal como sale de la tabla `productos`
 // (backend/db/migrations/003_catalogo.sql). Los NUMERIC de PostgreSQL llegan
 // como texto ("89900.00"), por eso se aceptan texto o número. `categoria` y
@@ -70,7 +89,7 @@ interface ProductoApi {
   sku: string;
   nombre: string;
   descripcion: string | null;
-  precio_compra: string | number;
+  precio_compra: string | number | null;
   precio_venta: string | number;
   stock_total: string | number;
   // SCRUM-124 (Camilo) — Opcionales por si el backend no los manda.
@@ -140,7 +159,7 @@ async function pedirProductos(): Promise<Producto[]> {
 }
 
 // La carga devuelve un resultado en lugar de lanzar, para que quien llama
-// decida qué hacer si falla (tirar del respaldo en la primera carga, o avisar
+// decida qué hacer si falla (marcar el error en la primera carga, o avisar
 // en una revalidación) sin repetir el try/catch en cada sitio.
 type ResultadoCarga = { ok: true; lista: Producto[] } | { ok: false; error: unknown };
 
@@ -168,8 +187,8 @@ export function ProductosProvider({ children }: { children: ReactNode }) {
         return;
       }
       console.error("No se pudo cargar el catálogo desde el backend", resultado.error);
-      setProductos(productosMock);
-      setOrigen("respaldo");
+      setProductos([]);
+      setOrigen("error");
     });
     return () => {
       vigente = false;
@@ -188,7 +207,7 @@ export function ProductosProvider({ children }: { children: ReactNode }) {
     return true;
   }, []);
 
-  async function agregarProducto(datos: ProductoNuevo) {
+  async function agregarProducto(datos: ProductoNuevo): Promise<ResultadoAgregarProducto> {
     try {
       const categoryMap: Record<string, number> = {
         "Electrónica": 1,
@@ -232,11 +251,20 @@ export function ProductosProvider({ children }: { children: ReactNode }) {
         body: JSON.stringify(payload)
       });
 
+      // SCRUM-155 (Camilo) — Sin alert(): el error vuelve al formulario.
+      // 409 = SKU repetido (eso solo lo sabe la base de datos). El mensaje
+      // de la regla de precios se reconoce por su texto (REGLA_PRECIO en
+      // backend/src/routes/productos.routes.js).
       if (!res.ok) {
-        const errorData = await res.json();
-        console.error("Error from backend:", errorData);
-        alert(`Error: ${errorData.message}`);
-        return;
+        const errorData = await res.json().catch(() => ({}));
+        console.error("El backend rechazó el producto:", errorData);
+        const mensaje: string =
+          typeof errorData?.message === "string"
+            ? errorData.message
+            : `El servidor respondió con el código ${res.status}.`;
+        if (res.status === 409) return { ok: false, mensaje, campo: "codigo" };
+        if (/precio de venta/i.test(mensaje)) return { ok: false, mensaje, campo: "precioVenta" };
+        return { ok: false, mensaje };
       }
 
       const { producto } = await res.json();
@@ -254,9 +282,13 @@ export function ProductosProvider({ children }: { children: ReactNode }) {
           estado: producto.estado ? "Activo" : "Inactivo",
         },
       ]);
+      return { ok: true };
     } catch (error) {
       console.error("Error conectando al backend", error);
-      alert("Error conectando al backend");
+      return {
+        ok: false,
+        mensaje: "No se pudo conectar con el servidor. Revisa tu conexión e intenta de nuevo.",
+      };
     }
   }
 
@@ -320,8 +352,11 @@ export function ProductosProvider({ children }: { children: ReactNode }) {
     );
   }
 
+  // (Camilo, 2026-11-10) — Al cerrar sesión se vacía la lista (antes volvía a
+  // los productos de prueba); el siguiente login la pide al backend.
   function limpiarProductos() {
-    setProductos(productosMock);
+    setProductos([]);
+    setOrigen("cargando");
   }
 
   return (
