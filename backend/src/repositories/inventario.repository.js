@@ -118,10 +118,12 @@ async function obtenerKardex(idProducto, desde, hasta) {
                 k.costo_unitario, k.costo_promedio, k.saldo_valorizado, k.saldo_coincide,
                 k.documento_referencia, k.motivo,
                 k.id_usuario, u.nombre_completo AS nombre_usuario,
-                m.id_venta, m.id_pedido, m.id_compra
+                m.id_venta, m.id_pedido, m.id_compra,
+                m.id_responsable, r.nombre_completo AS nombre_responsable
          FROM fn_kardex_producto($1, $2, $3) k
          JOIN movimientos_inventario m ON m.id_movimiento = k.id_movimiento
          LEFT JOIN usuarios u ON u.id_usuario = k.id_usuario
+         LEFT JOIN usuarios r ON r.id_usuario = m.id_responsable
          ORDER BY k.fecha_movimiento, k.id_movimiento`,
         [idProducto, desde, hasta]
     );
@@ -142,8 +144,53 @@ async function resumenProductoKardex(idProducto) {
     return rows[0] || null;
 }
 
+// HU-06: traslado Bodega -> Almacén (fn_registrar_traslado, migración 021)
+async function registrarTraslado({ idProducto, cantidad, idUsuario, idResponsable, motivo }) {
+    const { rows } = await pool.query(
+        `SELECT m.id_movimiento, m.fecha_movimiento, m.tipo_movimiento, m.cantidad,
+                m.saldo_bodega, m.saldo_almacen, m.id_producto, m.id_usuario, m.id_responsable, m.motivo
+         FROM fn_registrar_traslado($1, $2, $3, $4, $5) m`,
+        [idProducto, cantidad, idUsuario, idResponsable, motivo]
+    );
+    return rows[0];
+}
+
+// SCRUM-169: auditoría completa del Kardex (migración 025). Saldos de cada
+// producto contra su stock y cada movimiento contra el documento que lo originó.
+const MAXIMO_OBSERVACIONES = 500;
+
+async function auditarKardex() {
+    const [productos, documentos] = await Promise.all([
+        pool.query(
+            `SELECT p.id_producto, p.sku, p.nombre, v.movimientos, v.movimientos_inconsistentes,
+                    v.saldo_bodega_kardex, v.saldo_almacen_kardex, v.stock_bodega, v.stock_almacen, v.consistente
+             FROM fn_validar_kardex() v JOIN productos p ON p.id_producto = v.id_producto`
+        ),
+        pool.query(
+            `SELECT a.documento, a.id_documento, a.id_producto, p.sku, a.ubicacion, a.problema, a.esperado, a.registrado
+             FROM fn_auditar_documentos_kardex() a LEFT JOIN productos p ON p.id_producto = a.id_producto`
+        ),
+    ]);
+    const inconsistentes = productos.rows.filter((p) => !p.consistente);
+    const documentosMal = new Set(documentos.rows.map((d) => `${d.documento}-${d.id_documento}`));
+    return {
+        resumen: {
+            consistente: inconsistentes.length === 0 && documentos.rows.length === 0,
+            productos_revisados: productos.rows.length,
+            movimientos_revisados: productos.rows.reduce((suma, p) => suma + Number(p.movimientos), 0),
+            productos_inconsistentes: inconsistentes.length,
+            documentos_inconsistentes: documentosMal.size,
+            observaciones: documentos.rows.length,
+        },
+        productos_inconsistentes: inconsistentes.slice(0, MAXIMO_OBSERVACIONES),
+        documentos: documentos.rows.slice(0, MAXIMO_OBSERVACIONES),
+    };
+}
+
 module.exports = {
     buscarProductoPorSku,
+    auditarKardex,
+    registrarTraslado,
     obtenerKardex,
     resumenProductoKardex,
     registrarAjuste,

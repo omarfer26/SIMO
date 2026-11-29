@@ -17,18 +17,6 @@ const { aNumero, excedeDecimales, REGEX_ENTERO_POSITIVO } = require('../utils/nu
 
 const ESTADOS = ['REGISTRADO', 'CONFIRMADO', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'CANCELADO'];
 
-// EP-04 (matriz de accesos) — Hasta dónde puede llevar el pedido cada rol: el
-// Vendedor recorre el ciclo completo, el Encargado de Inventario solo alista y
-// Administrador y Gerente consultan (solo lectura). El rol se mira junto con el
-// estado pedido, por eso la ruta deja pasar a los dos roles que lo mueven y la
-// lista vacía es la que frena a los de solo lectura.
-const ESTADOS_POR_ROL = {
-    VENDEDOR: ['CONFIRMADO', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'CANCELADO'],
-    INVENTARIO: ['EN_PREPARACION', 'LISTO'],
-    ADMIN: [],
-    GERENTE: [],
-};
-
 // Errores de las reglas de la base (migraciones 004 y 015) -> HTTP
 const ERRORES_PEDIDO = {
     SM002: [409, 'Conflict'],
@@ -240,15 +228,6 @@ async function patchEstadoPedido(req, res) {
         if (!ESTADOS.includes(estado) || estado === 'REGISTRADO') {
             return badRequest(res, `El estado debe ser uno de: ${ESTADOS.filter((e) => e !== 'REGISTRADO').join(', ')}.`);
         }
-        const permitidos = ESTADOS_POR_ROL[req.usuario?.rol] || [];
-        if (!permitidos.includes(estado)) {
-            return res.status(403).json({
-                error: 'Forbidden',
-                message: permitidos.length
-                    ? `Su rol solo puede llevar el pedido a ${permitidos.join(', ')}.`
-                    : 'Su rol es de solo lectura en pedidos.',
-            });
-        }
         const motivo = req.body?.motivo;
         if (motivo !== undefined && motivo !== null && (typeof motivo !== 'string' || motivo.length > 500)) {
             return badRequest(res, 'El motivo debe ser un texto de máximo 500 caracteres.');
@@ -286,7 +265,7 @@ async function patchEstadoPedido(req, res) {
 
 // =====================================================================
 // POST /api/orders/:id/convert-to-sale (SCRUM-62, HU-12)
-// Body: { metodo_pago: "EFECTIVO" | "NEQUI" | ... (o id_metodo_pago), descuento? }
+// Body: { metodo_pago: "EFECTIVO" | "NEQUI" | ... (o id_metodo_pago), descuento?, referencia_pago? }
 // Convierte un pedido ENTREGADO en venta con sus mismas líneas. No mueve
 // stock: ya se descontó al preparar el pedido. Precios con IVA incluido
 // (impuestos 0), igual que el POS.
@@ -300,7 +279,11 @@ async function postConvertirEnVenta(req, res) {
         if (!REGEX_ENTERO_POSITIVO.test(req.params.id)) {
             return badRequest(res, 'El id del pedido debe ser un entero positivo.');
         }
-        const { metodo_pago, id_metodo_pago, descuento } = req.body || {};
+        const { metodo_pago, id_metodo_pago, descuento, referencia_pago } = req.body || {};
+        if (referencia_pago !== undefined && referencia_pago !== null
+            && (typeof referencia_pago !== 'string' || referencia_pago.trim().length > 40)) {
+            return badRequest(res, 'La referencia_pago debe ser un texto de máximo 40 caracteres.');
+        }
         let metodo = null;
         if (typeof metodo_pago === 'string' && metodo_pago.trim()) {
             metodo = await buscarMetodoPago({ codigo: metodo_pago.trim().toUpperCase() });
@@ -326,6 +309,8 @@ async function postConvertirEnVenta(req, res) {
             idUsuario: Number(idUsuario),
             idMetodoPago: metodo.id_metodo_pago,
             descuento: descuentoNumero,
+            // SCRUM-73: código del comprobante de Nequi, Daviplata o transferencia
+            referenciaPago: typeof referencia_pago === 'string' ? referencia_pago.trim() : null,
         });
         const venta = await obtenerVentaDePedido(idVenta);
         return res.status(201).json({ message: `Pedido ${req.params.id} convertido en la venta ${idVenta}`, venta });
