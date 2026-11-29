@@ -1,30 +1,33 @@
 import axios, { type InternalAxiosRequestConfig } from 'axios';
-import { cerrarSesion, leerToken } from './auth/sesion';
+import { API_URL } from './apiUrl';
+import { cerrarSesion, haySesion, leerToken } from './auth/sesion';
 import { notificarSesionExpirada, suscribirSesionRecuperada } from './auth/gestorExpiracion';
 
 // Cola de peticiones pendientes mientras el usuario se re-autentica en el modal
-let reintentosPendientes: Array<(token: string) => void> = [];
+let reintentosPendientes: Array<() => void> = [];
 
 if (typeof window !== 'undefined') {
   suscribirSesionRecuperada(() => {
-    const nuevoToken = leerToken();
-    if (nuevoToken) {
-      reintentosPendientes.forEach((cb) => cb(nuevoToken));
+    if (haySesion()) {
+      reintentosPendientes.forEach((cb) => cb());
     }
     reintentosPendientes = [];
   });
 }
 
-// baseURL apuntará al backend o a un host de desarrollo
-// Si no hay variable de entorno, por defecto usa http://localhost:3001/api
+// (Camilo, 2026-11-29) — API_URL decide si se llama directo a la API o por
+// /api (ver lib/apiUrl.ts). withCredentials hace falta en la llamada directa:
+// otro puerto es otro origen, y sin esto no se guarda ni se envía la cookie.
 const apiClient = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api',
+  withCredentials: true,
+  baseURL: API_URL,
   headers: {
     'Content-Type': 'application/json',
   },
 });
 
-// Interceptor de solicitudes (Request Interceptor) para adjuntar el JWT token
+// Interceptor de solicitudes: adjunta el token si lo hay (solo con el mock;
+// con la API real viaja en la cookie HttpOnly)
 apiClient.interceptors.request.use(
   (config) => {
     if (typeof window !== 'undefined') {
@@ -59,10 +62,8 @@ apiClient.interceptors.response.use(
         if (!configOriginal._reintentado) {
           configOriginal._reintentado = true;
           return new Promise((resolve, reject) => {
-            reintentosPendientes.push((nuevoToken) => {
-              if (configOriginal.headers) {
-                configOriginal.headers.Authorization = `Bearer ${nuevoToken}`;
-              }
+            // La cookie nueva viaja sola: basta con repetir la petición
+            reintentosPendientes.push(() => {
               resolve(apiClient(configOriginal));
             });
           });

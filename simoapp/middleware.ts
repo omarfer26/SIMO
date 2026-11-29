@@ -13,7 +13,10 @@ import type { NextRequest } from 'next/server'
 import { esRolValido, inicioDe, puedeVerRuta } from '@/lib/auth/permisos'
 
 export function middleware(request: NextRequest) {
-  const token = request.cookies.get('token')?.value
+  // (Camilo, 2026-11-29) — El JWT está en una cookie HttpOnly que maneja la API
+  // (ver lib/apiUrl.ts). `sesion` solo indica que hay una sesión abierta; el
+  // permiso para ver datos lo sigue dando el backend.
+  const sesion = request.cookies.get('sesion')?.value
   const rolCrudo = request.cookies.get('role')?.value
   const rol = esRolValido(rolCrudo) ? rolCrudo : null
   const { pathname } = request.nextUrl
@@ -21,14 +24,14 @@ export function middleware(request: NextRequest) {
   // Si el usuario entra a /login o a /recuperar-password
   if (pathname.startsWith('/login') || pathname.startsWith('/recuperar-password')) {
     // Si ya está logueado, lo mandamos al inicio de su rol
-    if (token && rol) {
+    if (sesion && rol) {
       return NextResponse.redirect(new URL(inicioDe(rol), request.url))
     }
     return NextResponse.next()
   }
 
-  // Para CUALQUIER otra ruta, verificamos que tenga token
-  if (!token) {
+  // Para CUALQUIER otra ruta, verificamos que tenga sesión
+  if (!sesion) {
     return NextResponse.redirect(new URL('/login', request.url))
   }
 

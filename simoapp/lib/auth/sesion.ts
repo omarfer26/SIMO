@@ -1,16 +1,23 @@
 // SCRUM-loginMejora (Camilo) — Único lugar donde se guarda, se lee y se borra la
 // sesión. Antes cada archivo lo hacía a su manera (el login escribía
 // cookies, pero el Navbar y apiClient usaban localStorage), y por eso
-// "Cerrar sesión" no cerraba nada. La sesión vive en dos cookies, que es lo
-// que lee middleware.ts para proteger las rutas:
-//   - token: el JWT que devuelve el backend.
-//   - role:  el código del rol (ADMIN, GERENTE, INVENTARIO, VENDEDOR).
+// "Cerrar sesión" no cerraba nada. middleware.ts protege las rutas con dos
+// cookies:
+//   - sesion: cuándo vence la sesión (en milisegundos). No es una credencial.
+//   - role:   el código del rol (ADMIN, GERENTE, INVENTARIO, VENDEDOR).
+//
+// (Camilo, 2026-11-29) — El JWT ya no pasa por acá: desde SCRUM-161 el backend
+// lo guarda en su propia cookie HttpOnly y no lo devuelve en el JSON. El
+// navegador la envía solo (ver lib/apiUrl.ts). Antes se guardaba
+// "token=undefined" y la API respondía 403 a todo. La cookie `token` de este
+// archivo solo se usa con el mock.
 //
 // SCRUM-21 (Camilo) — Se agregó una tercera cookie, `userId` (el id del
 // usuario que inició sesión). La usa /usuarios para que el Administrador no
 // pueda desactivarse ni quitarse el rol a sí mismo. No da ningún permiso:
 // quien decide qué puede hacer cada uno es el token, en el backend.
 
+import { API_URL } from "@/lib/apiUrl";
 import { borrarCanastaGuardada } from "@/lib/ventas/canastaGuardada";
 import { esRolValido } from "./permisos";
 import type { CodigoRol, SesionIniciada } from "./tipos";
@@ -31,7 +38,12 @@ function leerCookie(nombre: string): string | null {
 }
 
 export function guardarSesion(sesion: SesionIniciada) {
-  escribirCookie("token", sesion.token, DURACION_SEGUNDOS);
+  if (sesion.token) {
+    escribirCookie("token", sesion.token, DURACION_SEGUNDOS);
+  } else {
+    escribirCookie("token", "", 0); // borra el "undefined" de la versión anterior
+  }
+  escribirCookie("sesion", String(Date.now() + DURACION_SEGUNDOS * 1000), DURACION_SEGUNDOS);
   escribirCookie("role", sesion.usuario.rol, DURACION_SEGUNDOS);
   escribirCookie("userId", String(sesion.usuario.id), DURACION_SEGUNDOS);
   if (sesion.usuario.correo) {
@@ -39,8 +51,24 @@ export function guardarSesion(sesion: SesionIniciada) {
   }
 }
 
+// (Camilo, 2026-11-29) — JavaScript no puede borrar la cookie HttpOnly: hay
+// que pedírselo al backend, que además invalida el JWT. `keepalive` deja que
+// la petición termine aunque la página cambie a /login enseguida.
+function cerrarSesionEnServidor() {
+  if (process.env.NEXT_PUBLIC_AUTH_MOCK === "true") return;
+  fetch(`${API_URL}/auth/logout`, {
+    method: "POST",
+    credentials: "include",
+    keepalive: true,
+  }).catch(() => {
+    // Sin conexión: la sesión del servidor vence sola a los 30 minutos.
+  });
+}
+
 export function cerrarSesion() {
+  cerrarSesionEnServidor();
   escribirCookie("token", "", 0);
+  escribirCookie("sesion", "", 0);
   escribirCookie("role", "", 0);
   escribirCookie("userId", "", 0);
   escribirCookie("userEmail", "", 0);
@@ -58,6 +86,12 @@ export function leerCorreoUsuario(): string | null {
 
 export function leerToken(): string | null {
   return leerCookie("token");
+}
+
+// (Camilo, 2026-11-29) — ¿Hay una sesión abierta? No dice si el JWT sigue
+// siendo válido: eso solo lo sabe el backend.
+export function haySesion(): boolean {
+  return leerCookie("sesion") !== null;
 }
 
 // SCRUM-21 (Camilo) — Id del usuario con sesión abierta, o null si no se
@@ -82,29 +116,10 @@ export function leerRol(): CodigoRol | null {
 }
 
 /**
- * Lee el timestamp de expiración del JWT (en milisegundos).
- * Retorna null si no hay token o no tiene claim exp.
+ * Momento en que vence la sesión (en milisegundos), o null si no hay sesión.
+ * (Camilo, 2026-11-29) — Sale de la cookie `sesion`: el JWT ya no se puede leer.
  */
 export function obtenerExpiracionToken(): number | null {
-  const token = leerToken();
-  if (!token) return null;
-  try {
-    const partes = token.split(".");
-    if (partes.length < 2) return null;
-    const base64Url = partes[1];
-    const base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
-    const jsonPayload = decodeURIComponent(
-      atob(base64)
-        .split("")
-        .map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
-        .join("")
-    );
-    const parsed = JSON.parse(jsonPayload);
-    if (typeof parsed.exp === "number") {
-      return parsed.exp * 1000;
-    }
-  } catch {
-    // Si no se puede decodificar, retorna null
-  }
-  return null;
+  const expiracion = Number(leerCookie("sesion"));
+  return Number.isFinite(expiracion) && expiracion > 0 ? expiracion : null;
 }

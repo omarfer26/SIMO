@@ -15,7 +15,11 @@ export interface CredencialesLogin {
 
 // Lo que devuelve el login cuando sale bien.
 export interface SesionIniciada {
-  token: string;
+  /**
+   * (Camilo, 2026-11-29) — Solo lo trae el mock. La API real guarda el JWT en
+   * una cookie HttpOnly (SCRUM-161) que JavaScript no puede leer.
+   */
+  token?: string;
   usuario: {
     id: number;
     correo: string;

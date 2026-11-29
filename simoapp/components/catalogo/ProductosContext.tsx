@@ -29,6 +29,7 @@ import {
   type ReactNode,
 } from "react";
 import { productosMock } from "./productos.mock";
+import { API_URL } from "@/lib/apiUrl";
 import { leerToken } from "@/lib/auth/sesion";
 import type { Categoria, Producto } from "./tipos";
 
@@ -66,12 +67,12 @@ interface ProductosContextValue {
 
 const ProductosContext = createContext<ProductosContextValue | null>(null);
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
-
 // (Ramón, integración Sprint 3) — /api/products ahora exige sesión: antes
 // cualquiera podía crear productos y leer los precios de compra sin iniciar
-// sesión. Se envía el mismo token que usa apiClient. El backend le devuelve
-// precio_compra = null al Vendedor (costo confidencial).
+// sesión. El backend le devuelve precio_compra = null al Vendedor (costo
+// confidencial).
+// (Camilo, 2026-11-29) — La sesión viaja en la cookie HttpOnly, por eso cada
+// fetch lleva credentials: "include". El token solo existe con el mock.
 function cabecerasSesion(): Record<string, string> {
   const token = leerToken();
   return token ? { Authorization: `Bearer ${token}` } : {};
@@ -145,10 +146,11 @@ function aProducto(fila: ProductoApi): Producto {
 // catálogo busca y filtra en el navegador sobre la lista completa.
 async function pedirProductos(): Promise<Producto[]> {
   const filas: ProductoApi[] = [];
-  const token = typeof window !== "undefined" ? leerToken() : null;
-  const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
   for (let pagina = 1; ; pagina++) {
-    const res = await fetch(`${API_URL}/products?page=${pagina}&limit=100`, { headers });
+    const res = await fetch(`${API_URL}/products?page=${pagina}&limit=100`, {
+      headers: cabecerasSesion(),
+      credentials: "include",
+    });
     if (!res.ok) throw new Error(`GET /products respondió ${res.status}`);
     const cuerpo: { data: ProductoApi[]; meta?: { hasNextPage?: boolean } } =
       await res.json();
@@ -244,9 +246,10 @@ export function ProductosProvider({ children }: { children: ReactNode }) {
 
       const res = await fetch(`${API_URL}/products`, {
         method: "POST",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          ...(leerToken() ? { Authorization: `Bearer ${leerToken()}` } : {}),
+          ...cabecerasSesion(),
         },
         body: JSON.stringify(payload)
       });
