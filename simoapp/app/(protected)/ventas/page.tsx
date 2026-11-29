@@ -23,6 +23,7 @@ import { useRolSesion } from "@/lib/auth/useRolSesion";
 import type { UsuarioListado } from "@/lib/auth/tipos";
 import HistorialVentas from "@/components/ventas/HistorialVentas";
 import ModalAutorizarAnulacion from "@/components/ventas/ModalAutorizarAnulacion";
+import ModalAtajosTeclado from "@/components/ventas/ModalAtajosTeclado";
 import {
   anexarVentaHistorial,
   listarVentas,
@@ -75,6 +76,7 @@ export default function VentasPage() {
   const [cargandoHistorial, setCargandoHistorial] = useState(true);
   const [ventaParaAnular, setVentaParaAnular] = useState<VentaHistorial | null>(null);
   const [modalAnularAbierto, setModalAnularAbierto] = useState(false);
+  const [modalAtajosAbierto, setModalAtajosAbierto] = useState(false);
 
   // Cargar historial de ventas
   useEffect(() => {
@@ -254,12 +256,112 @@ export default function VentasPage() {
     }
   };
 
-  // 3. Listener para Lector de Código de Barras USB (Captura ultra rápida estilo teclado HID)
+  // 3. Listener para Lector de Código de Barras USB y Atajos de Teclado Globales en Caja POS
+  // Atajos:
+  // - F1: Guía de comandos rápidos
+  // - F2: Procesar cobro / Confirmar venta
+  // - F4: Enfocar buscador predictivo de SKU / Producto
+  // - Esc: Limpiar carrito / vaciar canasta
+  // - F3: Buscar / asociar cliente
+  // - F8: Anular última venta
   useEffect(() => {
     let buffer = "";
     let ultimoTiempo = 0;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Atajo F1: Guía de atajos de teclado
+      if (e.key === "F1") {
+        e.preventDefault();
+        setModalAtajosAbierto((prev) => !prev);
+        return;
+      }
+
+      // Atajo F2: Procesar cobro / Confirmar venta (según HU de atajos globales)
+      if (e.key === "F2") {
+        e.preventDefault();
+        if (canasta.length > 0) {
+          setConfirmando(true);
+        } else {
+          avisar({
+            variante: "aviso",
+            titulo: "Canasta vacía",
+            detalle: "Agregue al menos un producto a la canasta antes de procesar el cobro.",
+          });
+        }
+        return;
+      }
+
+      // Atajo F4: Enfocar buscador de SKU / productos
+      if (e.key === "F4") {
+        e.preventDefault();
+        const inputBuscar = document.querySelector<HTMLInputElement>('input[name="busqueda"]');
+        if (inputBuscar) {
+          inputBuscar.focus();
+          inputBuscar.select();
+        }
+        return;
+      }
+
+      // Atajo Esc: Limpiar carrito / canasta
+      if (e.key === "Escape") {
+        // Si hay modales abiertos, dejar que el modal gestione su propio cierre
+        if (confirmando || eligiendoCliente || modalAnularAbierto || modalAtajosAbierto) {
+          return;
+        }
+
+        if (canasta.length > 0) {
+          e.preventDefault();
+          if (window.confirm("¿Deseas limpiar y vaciar la canasta de compras actual?")) {
+            setCanasta([]);
+            avisar({
+              variante: "info",
+              titulo: "Canasta limpiada",
+              detalle: "Se vació la canasta de compras.",
+              duracionMs: 2500,
+            });
+          }
+        } else if (busqueda.trim().length > 0) {
+          e.preventDefault();
+          setBusqueda("");
+        }
+        return;
+      }
+
+      // Atajo F3: Buscar/seleccionar cliente
+      if (e.key === "F3") {
+        e.preventDefault();
+        abrirBuscarCliente();
+        return;
+      }
+
+      // Atajo F8: Anular última venta
+      if (e.key === "F8") {
+        e.preventDefault();
+        const ultima = ventasHistorial.find((v) => v.estado === "COMPLETADA");
+        if (ultima) {
+          setVentaParaAnular(ultima);
+          setModalAnularAbierto(true);
+        } else {
+          avisar({
+            variante: "aviso",
+            titulo: "Sin ventas activas",
+            detalle: "No hay ventas recientes pendientes de anulación.",
+          });
+        }
+        return;
+      }
+
+      // Atajo Delete / Supr adicional: Vaciar canasta
+      if (e.key === "Delete" && e.ctrlKey) {
+        if (canasta.length > 0) {
+          e.preventDefault();
+          if (window.confirm("¿Deseas vaciar la canasta de compras actual?")) {
+            setCanasta([]);
+          }
+        }
+        return;
+      }
+
       // Ignorar teclas especiales que no corresponden a caracteres imprimibles ni Enter
       if (e.key === "Shift" || e.key === "Control" || e.key === "Alt" || e.key === "Meta") {
         return;
@@ -294,7 +396,7 @@ export default function VentasPage() {
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [productos, canasta]);
+  }, [productos, canasta, ventasHistorial]);
 
   const modificarCantidad = (id: number, delta: number) => {
     // La revisión se hace fuera del actualizador de setCanasta: notificar desde
@@ -366,12 +468,24 @@ export default function VentasPage() {
             )}
             <button
               type="button"
-              onClick={() => setPestañaElegida("historial")}
-              className={`inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-all ${
-                pestañaActiva === "historial"
+              onClick={() => setPestañaActiva("pos")}
+              className={`inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-all ${pestañaActiva === "pos"
                   ? "bg-white text-emerald-700 shadow-xs dark:bg-zinc-700 dark:text-emerald-400"
                   : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
-              }`}
+                }`}
+            >
+              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z" />
+              </svg>
+              Punto de Venta (POS)
+            </button>
+            <button
+              type="button"
+              onClick={() => setPestañaActiva("historial")}
+              className={`inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-all ${pestañaActiva === "historial"
+                  ? "bg-white text-emerald-700 shadow-xs dark:bg-zinc-700 dark:text-emerald-400"
+                  : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
+                }`}
             >
               <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -379,6 +493,21 @@ export default function VentasPage() {
               Historial y Anulaciones ({ventasHistorial.length})
             </button>
           </div>
+
+          {/* Botón de Ayuda de Atajos de Teclado F1 */}
+          {pestañaActiva === "pos" && (
+            <Button
+              variant="secondary"
+              className="text-xs py-1.5 px-3 flex items-center gap-1.5 shadow-xs"
+              onClick={() => setModalAtajosAbierto(true)}
+              title="Ver guía de atajos de teclado (F1)"
+            >
+              <kbd className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                F1
+              </kbd>
+              <span>Atajos</span>
+            </Button>
+          )}
 
           {/* Botón directo de anulación desde el POS */}
           {pestañaActiva === "pos" && (
@@ -433,86 +562,86 @@ export default function VentasPage() {
 
       {/* VISTA 2: PUNTO DE VENTA (POS) */}
       {pestañaActiva === "pos" && (
-      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 animate-in fade-in duration-200">
-        {/* Lado Izquierdo: Buscador y Catálogo */}
-        <div className="lg:col-span-7 flex flex-col gap-4">
-          <InputText
-            name="busqueda"
-            placeholder="🔍 Buscar por nombre, código o escanear código de barras..."
-            value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && busqueda.trim().length > 0) {
-                e.preventDefault();
-                procesarCodigoEscaneado(busqueda.trim());
-              }
-            }}
-            autoComplete="off"
-          />
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 animate-in fade-in duration-200">
+          {/* Lado Izquierdo: Buscador y Catálogo */}
+          <div className="lg:col-span-7 flex flex-col gap-4">
+            <InputText
+              name="busqueda"
+              placeholder="🔍 Buscar por nombre, SKU [F4] o escanear código de barras..."
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && busqueda.trim().length > 0) {
+                  e.preventDefault();
+                  procesarCodigoEscaneado(busqueda.trim());
+                }
+              }}
+              autoComplete="off"
+            />
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 overflow-y-auto pr-2 max-h-[65vh]">
-            {productosFiltrados.length === 0 ? (
-              <p className="text-sm text-zinc-500 col-span-2 py-4">No se encontraron productos.</p>
-            ) : (
-              productosFiltrados.map((prod) => {
-                const stockDisponible = getStockDisponible(prod);
-                const sinStock = stockDisponible <= 0;
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 overflow-y-auto pr-2 max-h-[65vh]">
+              {productosFiltrados.length === 0 ? (
+                <p className="text-sm text-zinc-500 col-span-2 py-4">No se encontraron productos.</p>
+              ) : (
+                productosFiltrados.map((prod) => {
+                  const stockDisponible = getStockDisponible(prod);
+                  const sinStock = stockDisponible <= 0;
 
-                return (
-                  <div
-                    key={prod.id}
-                    className={`flex flex-col justify-between rounded-lg border p-4 shadow-sm transition-colors
+                  return (
+                    <div
+                      key={prod.id}
+                      className={`flex flex-col justify-between rounded-lg border p-4 shadow-sm transition-colors
                       ${!sinStock
-                        ? "border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
-                        : "border-red-300 bg-red-50/80 dark:border-red-900 dark:bg-red-950/30"
-                      }
+                          ? "border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
+                          : "border-red-300 bg-red-50/80 dark:border-red-900 dark:bg-red-950/30"
+                        }
                     `}
-                  >
-                    <div>
-                      <div className="flex justify-between items-start">
-                        <span className="text-xs font-mono text-zinc-500 bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 rounded">
-                          {prod.codigo}
-                        </span>
-                        <span
-                          className={`text-xs font-bold px-2 py-0.5 rounded-full ${!sinStock
-                            ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300"
-                            : "bg-red-100 text-red-700 dark:bg-red-900 dark:text-red-300"
-                            }`}
-                        >
-                          Stock Disp: {stockDisponible}
-                        </span>
-                      </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-                        <span>Alm: <strong className="text-zinc-700 dark:text-zinc-300">{prod.stockAlmacen}</strong></span>
-                        <span>·</span>
-                        <span>Bod: <strong className="text-zinc-700 dark:text-zinc-300">{prod.stockBodega}</strong></span>
-                        {prod.stockAlmacen === 0 && prod.stockBodega > 0 && (
-                          <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900">
-                            En Bodega
-                          </span>
-                        )}
-                      </div>
-                      <h3 className="mt-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 line-clamp-2">
-                        {prod.nombre}
-                      </h3>
-                      <p className="mt-1 text-lg font-bold text-emerald-600 dark:text-emerald-400">
-                        ${prod.precioVenta.toLocaleString()}
-                      </p>
-                    </div>
-
-                    <Button
-                      className={`mt-4 w-full transition-all ${sinStock ? "opacity-75 bg-red-600 hover:bg-red-700 dark:bg-red-700 dark:hover:bg-red-800 text-white cursor-not-allowed" : ""}`}
-                      disabled={sinStock}
-                      onClick={() => agregarProducto(prod)}
                     >
-                      {!sinStock ? "Agregar a Canasta" : "Sin stock disponible"}
-                    </Button>
-                  </div>
-                );
-              })
-            )}
+                      <div>
+                        <div className="flex justify-between items-start">
+                          <span className="text-xs font-mono text-zinc-500 bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 rounded">
+                            {prod.codigo}
+                          </span>
+                          <span
+                            className={`text-xs font-bold px-2 py-0.5 rounded-full ${!sinStock
+                              ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300"
+                              : "bg-red-100 text-red-700 dark:bg-red-900 dark:text-red-300"
+                              }`}
+                          >
+                            Stock Disp: {stockDisponible}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                          <span>Alm: <strong className="text-zinc-700 dark:text-zinc-300">{prod.stockAlmacen}</strong></span>
+                          <span>·</span>
+                          <span>Bod: <strong className="text-zinc-700 dark:text-zinc-300">{prod.stockBodega}</strong></span>
+                          {prod.stockAlmacen === 0 && prod.stockBodega > 0 && (
+                            <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900">
+                              En Bodega
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="mt-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 line-clamp-2">
+                          {prod.nombre}
+                        </h3>
+                        <p className="mt-1 text-lg font-bold text-emerald-600 dark:text-emerald-400">
+                          ${prod.precioVenta.toLocaleString()}
+                        </p>
+                      </div>
+
+                      <Button
+                        className={`mt-4 w-full transition-all ${sinStock ? "opacity-75 bg-red-600 hover:bg-red-700 dark:bg-red-700 dark:hover:bg-red-800 text-white cursor-not-allowed" : ""}`}
+                        disabled={sinStock}
+                        onClick={() => agregarProducto(prod)}
+                      >
+                        {!sinStock ? "Agregar a Canasta" : "Sin stock disponible"}
+                      </Button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
           </div>
-        </div>
 
         {/* Lado Derecho: Canasta de Compras */}
         <div className="lg:col-span-5">
@@ -538,172 +667,177 @@ export default function VentasPage() {
                     });
                   }}
                 />
-              )}
-            </div>
-
-            {/* SCRUM-121 (Camilo) — Aviso de canasta recuperada, con lo que
-                se quitó o se ajustó porque el catálogo cambió mientras tanto. */}
-            {recuperada && (
-              <div
-                role="status"
-                className="mb-4 flex items-start gap-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-800 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-200"
-              >
-                <div className="flex-1 space-y-1">
-                  <p>
-                    Recuperamos la canasta que quedó sin terminar (guardada{" "}
-                    {cuandoSeGuardo(recuperada.guardadaEn)}).
-                  </p>
-                  {recuperada.quitados.length > 0 && (
-                    <p className="text-xs">
-                      Se quitaron porque ya no están disponibles:{" "}
-                      <strong>{recuperada.quitados.join(", ")}</strong>.
-                    </p>
-                  )}
-                  {recuperada.ajustados.length > 0 && (
-                    <p className="text-xs">
-                      Se bajó la cantidad al stock que queda:{" "}
-                      <strong>{recuperada.ajustados.join(", ")}</strong>.
-                    </p>
-                  )}
-                </div>
-                <button
-                  onClick={() => setRecuperada(null)}
-                  className="text-sky-500 hover:text-sky-700 dark:hover:text-sky-300"
-                  aria-label="Cerrar aviso"
-                >
-                  ✕
-                </button>
               </div>
-            )}
 
-            <div className="flex-1 overflow-y-auto space-y-4 pr-1">
-              {canasta.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-10 text-zinc-400">
-                  <p className="text-sm">La canasta está vacía</p>
-                  <p className="text-xs mt-1">Busca un producto y presiona Agregar</p>
-                </div>
-              ) : (
-                canasta.map((item) => {
-                  const limiteAlcanzado = item.cantidad >= item.producto.stockActual;
-
-                  return (
-                    <div key={item.producto.id} className="flex flex-col gap-2 p-3 bg-zinc-50 dark:bg-zinc-800/50 rounded-lg border border-zinc-100 dark:border-zinc-800">
-                      <div className="flex justify-between items-start">
-                        <h4 className="text-sm font-medium text-zinc-900 dark:text-zinc-100 leading-tight">
-                          {item.producto.nombre}
-                        </h4>
-                        <button
-                          onClick={() => eliminarDeCanasta(item.producto.id)}
-                          className="text-zinc-400 hover:text-red-600 transition-colors"
-                          title="Eliminar"
-                        >
-                          ✕
-                        </button>
-                      </div>
-
-                      <div className="flex items-center justify-between mt-1">
-                        <div className="flex items-center gap-1 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-md">
-                          <button
-                            className="px-2 py-1 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
-                            onClick={() => modificarCantidad(item.producto.id, -1)}
-                          >
-                            -
-                          </button>
-                          <span className="text-sm font-medium w-8 text-center text-zinc-900 dark:text-zinc-100">
-                            {item.cantidad}
-                          </span>
-                          <button
-                            className={`px-2 py-1 transition-colors ${limiteAlcanzado ? "text-zinc-300 dark:text-zinc-600 cursor-not-allowed" : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800"}`}
-                            disabled={limiteAlcanzado}
-                            onClick={() => modificarCantidad(item.producto.id, 1)}
-                            title={limiteAlcanzado ? "Stock máximo alcanzado" : "Aumentar cantidad"}
-                          >
-                            +
-                          </button>
-                        </div>
-
-                        <div className="text-right">
-                          <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                            ${item.producto.precioVenta.toLocaleString()} c/u
-                          </p>
-                          <p className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
-                            ${(item.producto.precioVenta * item.cantidad).toLocaleString()}
-                          </p>
-                        </div>
-                      </div>
-
-                      {/* Indicador de deducción en cascada: Almacén vs Bodega */}
-                      {item.cantidad > item.producto.stockAlmacen && (
-                        <div className="mt-1 flex items-center gap-1.5 rounded bg-amber-50/80 px-2 py-1 text-[11px] text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900">
-                          <span>📦 Despacho cascada:</span>
-                          <strong>
-                            {Math.min(item.cantidad, item.producto.stockAlmacen)} Almacén +{" "}
-                            {item.cantidad - Math.min(item.cantidad, item.producto.stockAlmacen)} Bodega
-                          </strong>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            {/* SCRUM-123 (Camilo) — Cliente de la venta: Consumidor final o
-                el elegido en el modal, con sus datos para la factura. */}
-            <section className="mt-4 border-t border-zinc-200 pt-4 dark:border-zinc-800">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-xs font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-                    Cliente
-                  </p>
-                  {cliente ? (
-                    <>
-                      <p className="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
-                        {cliente.nombre}
+              {/* SCRUM-121 (Camilo) — Aviso de canasta recuperada, con lo que
+                se quitó o se ajustó porque el catálogo cambió mientras tanto. */}
+              {recuperada && (
+                <div
+                  role="status"
+                  className="mb-4 flex items-start gap-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-800 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-200"
+                >
+                  <div className="flex-1 space-y-1">
+                    <p>
+                      Recuperamos la canasta que quedó sin terminar (guardada{" "}
+                      {cuandoSeGuardo(recuperada.guardadaEn)}).
+                    </p>
+                    {recuperada.quitados.length > 0 && (
+                      <p className="text-xs">
+                        Se quitaron porque ya no están disponibles:{" "}
+                        <strong>{recuperada.quitados.join(", ")}</strong>.
                       </p>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                        {cliente.tipoDocumento} {formatoDocumento(cliente.documento)}
-                        {cliente.telefono && ` · ${cliente.telefono}`}
+                    )}
+                    {recuperada.ajustados.length > 0 && (
+                      <p className="text-xs">
+                        Se bajó la cantidad al stock que queda:{" "}
+                        <strong>{recuperada.ajustados.join(", ")}</strong>.
                       </p>
-                    </>
-                  ) : (
-                    <p className="text-sm text-zinc-700 dark:text-zinc-300">Consumidor final</p>
-                  )}
-                </div>
-                {cliente && (
+                    )}
+                  </div>
                   <button
-                    onClick={() => setCliente(null)}
-                    className="shrink-0 text-xs text-zinc-400 hover:text-red-600"
-                    title="Quitar cliente (Consumidor final)"
+                    onClick={() => setRecuperada(null)}
+                    className="text-sky-500 hover:text-sky-700 dark:hover:text-sky-300"
+                    aria-label="Cerrar aviso"
                   >
-                    Quitar
+                    ✕
                   </button>
+                </div>
+              )}
+
+              <div className="flex-1 overflow-y-auto space-y-4 pr-1">
+                {canasta.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center py-10 text-zinc-400">
+                    <p className="text-sm">La canasta está vacía</p>
+                    <p className="text-xs mt-1">Busca un producto y presiona Agregar</p>
+                  </div>
+                ) : (
+                  canasta.map((item) => {
+                    const limiteAlcanzado = item.cantidad >= item.producto.stockActual;
+
+                    return (
+                      <div key={item.producto.id} className="flex flex-col gap-2 p-3 bg-zinc-50 dark:bg-zinc-800/50 rounded-lg border border-zinc-100 dark:border-zinc-800">
+                        <div className="flex justify-between items-start">
+                          <h4 className="text-sm font-medium text-zinc-900 dark:text-zinc-100 leading-tight">
+                            {item.producto.nombre}
+                          </h4>
+                          <button
+                            onClick={() => eliminarDeCanasta(item.producto.id)}
+                            className="text-zinc-400 hover:text-red-600 transition-colors"
+                            title="Eliminar"
+                          >
+                            ✕
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between mt-1">
+                          <div className="flex items-center gap-1 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-md">
+                            <button
+                              className="px-2 py-1 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                              onClick={() => modificarCantidad(item.producto.id, -1)}
+                            >
+                              -
+                            </button>
+                            <span className="text-sm font-medium w-8 text-center text-zinc-900 dark:text-zinc-100">
+                              {item.cantidad}
+                            </span>
+                            <button
+                              className={`px-2 py-1 transition-colors ${limiteAlcanzado ? "text-zinc-300 dark:text-zinc-600 cursor-not-allowed" : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800"}`}
+                              disabled={limiteAlcanzado}
+                              onClick={() => modificarCantidad(item.producto.id, 1)}
+                              title={limiteAlcanzado ? "Stock máximo alcanzado" : "Aumentar cantidad"}
+                            >
+                              +
+                            </button>
+                          </div>
+
+                          <div className="text-right">
+                            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                              ${item.producto.precioVenta.toLocaleString()} c/u
+                            </p>
+                            <p className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
+                              ${(item.producto.precioVenta * item.cantidad).toLocaleString()}
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Indicador de deducción en cascada: Almacén vs Bodega */}
+                        {item.cantidad > item.producto.stockAlmacen && (
+                          <div className="mt-1 flex items-center gap-1.5 rounded bg-amber-50/80 px-2 py-1 text-[11px] text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900">
+                            <span>📦 Despacho cascada:</span>
+                            <strong>
+                              {Math.min(item.cantidad, item.producto.stockAlmacen)} Almacén +{" "}
+                              {item.cantidad - Math.min(item.cantidad, item.producto.stockAlmacen)} Bodega
+                            </strong>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
                 )}
               </div>
-              <Button variant="secondary" className="mt-2 w-full" onClick={abrirBuscarCliente}>
-                {cliente ? "Cambiar cliente" : "🔍 Buscar por Cédula/NIT"}
-              </Button>
-            </section>
 
-            <div className="mt-4 pt-4 border-t border-zinc-200 dark:border-zinc-800">
-              <div className="flex justify-between items-center mb-6">
-                <span className="text-base font-medium text-zinc-600 dark:text-zinc-400">Total a Cobrar</span>
-                <span className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
-                  ${total.toLocaleString()}
-                </span>
+              {/* SCRUM-123 (Camilo) — Cliente de la venta: Consumidor final o
+                el elegido en el modal, con sus datos para la factura. */}
+              <section className="mt-4 border-t border-zinc-200 pt-4 dark:border-zinc-800">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+                      Cliente
+                    </p>
+                    {cliente ? (
+                      <>
+                        <p className="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
+                          {cliente.nombre}
+                        </p>
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                          {cliente.tipoDocumento} {formatoDocumento(cliente.documento)}
+                          {cliente.telefono && ` · ${cliente.telefono}`}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="text-sm text-zinc-700 dark:text-zinc-300">Consumidor final</p>
+                    )}
+                  </div>
+                  {cliente && (
+                    <button
+                      onClick={() => setCliente(null)}
+                      className="shrink-0 text-xs text-zinc-400 hover:text-red-600"
+                      title="Quitar cliente (Consumidor final)"
+                    >
+                      Quitar
+                    </button>
+                  )}
+                </div>
+                <Button variant="secondary" className="mt-2 w-full" onClick={abrirBuscarCliente}>
+                  {cliente ? "Cambiar cliente" : "🔍 Buscar por Cédula/NIT"}
+                </Button>
+              </section>
+
+              <div className="mt-4 pt-4 border-t border-zinc-200 dark:border-zinc-800">
+                <div className="flex justify-between items-center mb-6">
+                  <span className="text-base font-medium text-zinc-600 dark:text-zinc-400">Total a Cobrar</span>
+                  <span className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
+                    ${total.toLocaleString()}
+                  </span>
+                </div>
+                <Button
+                  className="w-full h-12 text-base shadow-sm"
+                  disabled={canasta.length === 0}
+                  onClick={() => setConfirmando(true)}
+                >
+                  Confirmar Venta <span className="ml-1 text-xs opacity-75 font-mono">[F2]</span>
+                </Button>
               </div>
-              <Button
-                className="w-full h-12 text-base shadow-sm"
-                disabled={canasta.length === 0}
-                onClick={() => setConfirmando(true)}
-              >
-                Confirmar Venta
-              </Button>
             </div>
           </div>
         </div>
-      </div>
       )}
+
+      {/* Modal de Ayuda de Atajos de Teclado F1 */}
+      <ModalAtajosTeclado
+        isOpen={modalAtajosAbierto}
+        onClose={() => setModalAtajosAbierto(false)}
+      />
 
       {/* Modal de Autorización Gerencial para Anular Venta */}
       <ModalAutorizarAnulacion
@@ -719,16 +853,16 @@ export default function VentasPage() {
             prev.map((v) =>
               v.idVenta === resultado.idVenta
                 ? {
-                    ...v,
-                    estado: "ANULADA",
-                    anulacion: {
-                      fecha: resultado.fechaAnulacion,
-                      autorizadoPor: resultado.autorizadoPor.nombre,
-                      idAutorizador: resultado.autorizadoPor.id,
-                      rolAutorizador: resultado.autorizadoPor.rol,
-                      motivo: "Anulación autorizada en el POS",
-                    },
-                  }
+                  ...v,
+                  estado: "ANULADA",
+                  anulacion: {
+                    fecha: resultado.fechaAnulacion,
+                    autorizadoPor: resultado.autorizadoPor.nombre,
+                    idAutorizador: resultado.autorizadoPor.id,
+                    rolAutorizador: resultado.autorizadoPor.rol,
+                    motivo: "Anulación autorizada en el POS",
+                  },
+                }
                 : v,
             ),
           );

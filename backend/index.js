@@ -1,15 +1,22 @@
 const express = require('express');
 const cors = require('cors');
+const cookieParser = require('cookie-parser');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { randomUUID } = require('node:crypto');
+const { performance } = require('node:perf_hooks');
+const swaggerUi = require('swagger-ui-express');
+const swaggerSpec = require('./src/config/swagger'); // SCRUM-167
 const JWT = require('./src/config/jwt'); // clave y expiración compartidas con el middleware
 const pool = require('./db');
 const errorHandler = require('./middleware/errorHandler');
 const iniciarAuditoriaPedidos = require('./cron/auditarPedidos'); // SCRUM-69
+const iniciarAuditoriaKardex = require('./cron/auditarKardex');   // SCRUM-169
+const { refrescarEnSegundoPlano: precalentarReportes } = require('./src/services/reportes.service');
 
-const rateLimit = require('express-rate-limit');
 const helmet = require('helmet');
+const compression = require('compression');
+const { apiLimiter, loginLimiter } = require('./middleware/rateLimiter'); // SCRUM-162
 // Reemplaza xss-clean (incompatible con Express 5). Se usa la versión de
 // middleware/: escapa solo < y >. La de src/middleware escapaba también / ' " &,
 // lo que alteraba contraseñas, direcciones y URLs antes de guardarlas.
@@ -40,34 +47,106 @@ app.set('trust proxy', Number(process.env.TRUST_PROXY ?? 1));
 const port = process.env.PORT || 3001;
 
 // =====================================================================
+// CONFIGURACIÓN DE COOKIES SEGURAS HTTPONLY (SCRUM-161)
+// =====================================================================
+const isProduction = process.env.NODE_ENV === 'production';
+
+// Convierte JWT.EXPIRACION (ej. '8h', '24h', '1d') a milisegundos para maxAge
+function calcularMaxAgeMs(expiracion) {
+    if (typeof expiracion === 'number') return expiracion * 1000;
+    const match = String(expiracion || '8h').trim().match(/^(\d+)([smhd])$/i);
+    if (!match) return 8 * 60 * 60 * 1000;
+    const valor = Number(match[1]);
+    const unidad = match[2].toLowerCase();
+    const factores = { s: 1000, m: 60 * 1000, h: 3600 * 1000, d: 86400 * 1000 };
+    return valor * factores[unidad];
+}
+
+const baseCookieOptions = {
+    httpOnly: true, // Impide acceso vía document.cookie (mitiga ataques XSS)
+    secure: isProduction, // Exige HTTPS en producción; permite HTTP en localhost
+    sameSite: isProduction ? 'none' : 'lax', // 'none' habilita cookies cross-domain en producción (ej. Vercel -> Render)
+    path: '/'
+};
+
+// =====================================================================
 // MIDDLEWARES DE SEGURIDAD Y CONFIGURACIÓN BASE
 // =====================================================================
 
-// 1. Helmet: Protege la aplicación configurando cabeceras HTTP seguras
-app.use(helmet());
+// 1. Compresión HTTP Gzip / Brotli (SCRUM-164)
+app.use(compression({
+    // Solo comprimir respuestas mayores a 1 KB (evita sobrecarga en payloads pequeños como /api/health)
+    threshold: 1024,
+    // Nivel balanceado entre velocidad de CPU y tasa de compresión (6 es el estándar óptimo)
+    level: 6,
+    filter: (req, res) => {
+        // Permitir desactivar compresión manualmente en pruebas si se envía esta cabecera
+        if (req.headers['x-no-compression']) {
+            return false;
+        }
 
-// Middlewares base
-app.use(cors());
+        // No recomprimir archivos binarios ya comprimidos (PDF / XLSX de reportes)
+        const contentType = String(res.getHeader('Content-Type') || '');
+        if (
+            contentType.includes('application/pdf') ||
+            contentType.includes('spreadsheetml.sheet')
+        ) {
+            return false;
+        }
+
+        // Filtro estándar de compression (comprime application/json, text/*, etc.)
+        return compression.filter(req, res);
+    }
+}));
+
+// 2. Helmet: Protege la aplicación configurando cabeceras HTTP seguras (SCRUM-162)
+app.use(helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' }
+}));
+
+// 3. CORS estricto restringido al dominio de producción en Vercel (SCRUM-166)
+const defaultOrigins = isProduction
+    ? ['https://simo-henna.vercel.app']
+    : ['https://simo-henna.vercel.app', 'http://localhost:5173', 'http://localhost:3000'];
+
+const configuredOrigins = (process.env.FRONTEND_URL || process.env.CORS_ORIGIN || '')
+    .split(',')
+    .map(origin => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
+const allowedOrigins = configuredOrigins.length > 0 ? configuredOrigins : defaultOrigins;
+
+app.use(cors({
+    origin: (origin, callback) => {
+        // Permitir peticiones sin cabecera Origin (healthchecks de Render, curl, Supertest)
+        if (!origin) {
+            return callback(null, true);
+        }
+
+        const normalizedOrigin = origin.trim().replace(/\/+$/, '');
+        if (allowedOrigins.includes(normalizedOrigin)) {
+            return callback(null, true);
+        }
+
+        const corsError = new Error(`Origen no permitido por la política CORS: ${origin}`);
+        corsError.statusCode = 403;
+        corsError.status = 403;
+        return callback(corsError);
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
+}));
+
 app.use(express.json());
+app.use(cookieParser()); // Habilita la lectura de cookies en req.cookies
 
-// 2. Sanitización contra XSS (Cross-Site Scripting)
+// 4. Sanitización contra XSS (Cross-Site Scripting)
 app.use(sanitizarXss);
 
-// 3. Rate Limiting: Limitar a 100 peticiones por minuto por IP
-const limiter = rateLimit({
-    windowMs: 1 * 60 * 1000, // 1 minuto
-    // 100 por defecto; RATE_LIMIT_MAX permite subirlo en las pruebas de integración
-    max: Number(process.env.RATE_LIMIT_MAX) || 100, // Límite máximo de peticiones
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: {
-        error: "Too Many Requests",
-        message: "Has superado el límite de peticiones permitidas. Por favor, intenta de nuevo en un minuto."
-    }
-});
-
-// Aplicar el limitador a todas las rutas de la API (antes de montarlas)
-app.use('/api', limiter);
+// 5. Rate Limiting (SCRUM-162): limitador estricto en login y general en /api
+app.use('/api/auth/login', loginLimiter);
+app.use('/api', apiLimiter);
 
 // =====================================================================
 // ENRUTADORES
@@ -88,18 +167,82 @@ app.use('/api/company', empresaRoutes);
 // ENDPOINTS PRINCIPALES
 // =====================================================================
 
-// Estado del servicio (Healthcheck)
+// Estado del servicio (Healthcheck - SCRUM-163). "version" es el commit desplegado:
+// Render lo publica en RENDER_GIT_COMMIT y otros despliegues pueden definir
+// APP_VERSION. La integración continua lo usa para confirmar que la versión
+// nueva ya está en línea (SCRUM-172).
+//
+// Por defecto NO consulta la base. Docker, Render y los monitores llaman este
+// endpoint cada pocos segundos: con un SELECT 1 en cada llamada Neon nunca
+// llegaba a los 5 minutos sin actividad que necesita para suspenderse, quedó
+// encendida ~22 h al día y agotó la cuota mensual del plan gratuito (100 CU-h)
+// el 20/11/2026, dejando la base inaccesible. Para verificar también la base:
+// GET /api/health?db=1 (lo usan el plan DRP y las pruebas, no los monitores).
+const VERSION = (process.env.APP_VERSION || process.env.RENDER_GIT_COMMIT || '').slice(0, 40) || null;
+
 app.get('/api/health', async (req, res) => {
+    const baseHealth = {
+        status: 'ok',
+        server: 'up',
+        uptime_seconds: Number(process.uptime().toFixed(2)),
+        timestamp: new Date().toISOString(),
+        version: VERSION
+    };
+
+    if (req.query.db === undefined) {
+        return res.status(200).json(baseHealth);
+    }
+
+    const inicio = performance.now();
     try {
         await pool.query('SELECT 1');
-        res.json({ status: 'ok', database: 'ok' });
+        const dbLatencyMs = Number((performance.now() - inicio).toFixed(2));
+
+        return res.status(200).json({
+            ...baseHealth,
+            database: 'ok',
+            db_latency_ms: dbLatencyMs
+        });
     } catch (error) {
-        res.status(503).json({ status: 'error', database: 'unavailable' });
+        const dbLatencyMs = Number((performance.now() - inicio).toFixed(2));
+
+        return res.status(503).json({
+            ...baseHealth,
+            status: 'error',
+            database: 'unavailable',
+            db_latency_ms: dbLatencyMs
+        });
     }
 });
 
 // =====================================================================
-// ENDPOINT 4: POST /api/auth/login (Tarea SCRUM-16)
+// DOCUMENTACIÓN INTERACTIVA OPENAPI / SWAGGER V3 (SCRUM-167)
+// =====================================================================
+app.get('/api/docs.json', (req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    res.status(200).send(swaggerSpec);
+});
+
+app.use(
+    '/api/docs',
+    (req, res, next) => {
+        // Evita que Helmet bloquee los scripts y estilos propios de Swagger UI
+        res.removeHeader('Content-Security-Policy');
+        next();
+    },
+    swaggerUi.serve,
+    swaggerUi.setup(swaggerSpec, {
+        explorer: true,
+        customSiteTitle: 'SIMO API - Documentación OpenAPI v3',
+        swaggerOptions: {
+            persistAuthorization: true,
+            withCredentials: true // Envía automáticamente la cookie HttpOnly al usar "Try it out"
+        }
+    })
+);
+
+// =====================================================================
+// ENDPOINT 4: POST /api/auth/login (Tareas SCRUM-16 y SCRUM-161)
 // =====================================================================
 app.post('/api/auth/login', async (req, res) => {
     try {
@@ -161,6 +304,12 @@ app.post('/api/auth/login', async (req, res) => {
 
         await pool.query('UPDATE usuarios SET ultimo_acceso = now() WHERE id_usuario = $1', [usuario.id_usuario]);
 
+        // Adjuntar el token en una cookie HttpOnly segura en lugar de exponerlo al JS del cliente
+        res.cookie('token', token, {
+            ...baseCookieOptions,
+            maxAge: calcularMaxAgeMs(JWT.EXPIRACION)
+        });
+
         res.status(200).json({
             message: "Autenticación exitosa",
             token: token,
@@ -182,25 +331,22 @@ app.post('/api/auth/login', async (req, res) => {
 });
 
 // =====================================================================
-// ENDPOINT 5: POST /api/auth/logout (Tarea SCRUM-17)
+// ENDPOINT 5: POST /api/auth/logout (Tareas SCRUM-17 y SCRUM-161)
 // =====================================================================
 app.post('/api/auth/logout', async (req, res) => {
     try {
+        // Priorizar la cookie HttpOnly; mantener respaldo por cabecera Authorization si existiera
         const authHeader = req.headers['authorization'];
+        const headerToken = authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : null;
+        const token = req.cookies?.token || headerToken;
 
-        if (!authHeader) {
-            return res.status(400).json({
-                error: "Bad Request",
-                message: "No se proporcionó un token de autorización."
-            });
-        }
-
-        const token = authHeader.split(' ')[1];
+        // Limpiar siempre la cookie en el navegador del cliente
+        res.clearCookie('token', baseCookieOptions);
 
         if (!token) {
             return res.status(400).json({
                 error: "Bad Request",
-                message: "Formato de token inválido."
+                message: "No se proporcionó un token de sesión activo."
             });
         }
 
@@ -242,6 +388,35 @@ app.use(errorHandler);
 // Tarea programada de medianoche: pedidos vencidos (SCRUM-69)
 iniciarAuditoriaPedidos();
 
-app.listen(port, () => {
-    console.log(`Servidor de inventario corriendo en http://localhost:${port}`);
-});
+// Arranque del servidor y cron jobs solo cuando se ejecuta directamente (no al importar en Jest)
+if (require.main === module) {
+    // Tareas programadas: pedidos vencidos a medianoche (SCRUM-69) y auditoría
+    // del Kardex a las 00:30 (SCRUM-169)
+    iniciarAuditoriaPedidos();
+    iniciarAuditoriaKardex();
+
+    const servidor = app.listen(port, () => {
+        console.log(`Servidor de inventario corriendo en http://localhost:${port}`);
+        // Reportes listos antes de la primera visita a la consola (SCRUM-168).
+        // REPORTES_PRECALENTAR=false lo desactiva (por ejemplo, en pruebas).
+        if (process.env.REPORTES_PRECALENTAR !== 'false') {
+            setTimeout(() => precalentarReportes(), 5000).unref();
+        }
+    });
+
+    // Apagado ordenado (SCRUM-173): Render y Docker envían SIGTERM antes de
+    // reemplazar el contenedor. Se dejan de aceptar conexiones, se terminan las
+    // peticiones en curso (una venta a medias nunca se corta) y se cierran las
+    // conexiones a la base. Si algo se demora más de 10 s, se sale igual.
+    function apagar(senal) {
+        console.log(`${senal} recibido: cerrando el servidor...`);
+        setTimeout(() => process.exit(1), 10000).unref();
+        servidor.close(() => {
+            pool.end().finally(() => process.exit(0));
+        });
+    }
+    process.once('SIGTERM', () => apagar('SIGTERM'));
+    process.once('SIGINT', () => apagar('SIGINT'));
+}
+
+module.exports = app;

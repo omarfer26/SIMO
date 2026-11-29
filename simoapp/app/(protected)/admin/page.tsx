@@ -125,6 +125,9 @@ export default function AdminPage() {
         </div>
       </dl>
 
+      {/* Previsualización en vivo de cómo se estampará el encabezado en PDF */}
+      <PrevisualizacionEncabezadoPdf empresa={empresa} />
+
       {modalAbierto && (
         <FormularioEmpresa
           empresa={empresa}

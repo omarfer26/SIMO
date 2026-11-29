@@ -3,27 +3,33 @@ const pool = require('../db');
 const { SECRETO } = require('../src/config/jwt');
 
 /**
- * Middleware para autenticar el token JWT
+ * Middleware para autenticar el token JWT desde cookie segura HttpOnly (SCRUM-161).
  * Rechaza también los tokens invalidados por cierre de sesión (jwt_blacklist).
  */
 const verificarToken = async (req, res, next) => {
+    // Priorizar la cookie HttpOnly; mantener respaldo por cabecera Authorization
+    // para compatibilidad con scripts de pruebas de integración o clientes API
     const authHeader = req.headers['authorization'];
-
-    if (!authHeader) {
-        return res.status(401).json({ error: "Unauthorized", message: "No se proporcionó token de autenticación." });
-    }
-
-    const token = authHeader.split(' ')[1]; // Formato: Bearer <token>
+    const headerToken = authHeader && authHeader.startsWith('Bearer ')
+        ? authHeader.split(' ')[1]
+        : null;
+    const token = req.cookies?.token || headerToken;
 
     if (!token) {
-        return res.status(401).json({ error: "Unauthorized", message: "Token malformado." });
+        return res.status(401).json({
+            error: "Unauthorized",
+            message: "No se proporcionó token de autenticación."
+        });
     }
 
     let decoded;
     try {
         decoded = jwt.verify(token, SECRETO);
     } catch (error) {
-        return res.status(403).json({ error: "Forbidden", message: "Token inválido o expirado." });
+        return res.status(403).json({
+            error: "Forbidden",
+            message: "Token inválido o expirado."
+        });
     }
 
     try {
@@ -33,15 +39,24 @@ const verificarToken = async (req, res, next) => {
             [token, decoded.id_usuario]
         );
         if (rows[0].cerrada) {
-            return res.status(401).json({ error: "Unauthorized", message: "La sesión fue cerrada. Inicie sesión nuevamente." });
+            return res.status(401).json({
+                error: "Unauthorized",
+                message: "La sesión fue cerrada. Inicie sesión nuevamente."
+            });
         }
         // SCRUM-25: un usuario inactivado pierde el acceso de inmediato, aunque su token no haya expirado
         if (rows[0].activo !== true) {
-            return res.status(401).json({ error: "Unauthorized", message: "Su cuenta se encuentra inactiva. Comuníquese con el Administrador." });
+            return res.status(401).json({
+                error: "Unauthorized",
+                message: "Su cuenta se encuentra inactiva. Comuníquese con el Administrador."
+            });
         }
     } catch (error) {
         console.error('Error al verificar la lista de tokens invalidados:', error);
-        return res.status(500).json({ error: "Internal Server Error", message: "No se pudo validar la sesión." });
+        return res.status(500).json({
+            error: "Internal Server Error",
+            message: "No se pudo validar la sesión."
+        });
     }
 
     req.usuario = decoded; // Datos del token: id_usuario, id_rol, correo, rol (código)
@@ -57,7 +72,10 @@ const verificarToken = async (req, res, next) => {
 const verificarRol = (...rolesPermitidos) => {
     return (req, res, next) => {
         if (!req.usuario) {
-            return res.status(401).json({ error: "Unauthorized", message: "Usuario no autenticado." });
+            return res.status(401).json({
+                error: "Unauthorized",
+                message: "Usuario no autenticado."
+            });
         }
 
         const { id_rol, rol } = req.usuario;
