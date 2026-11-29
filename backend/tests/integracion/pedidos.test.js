@@ -226,13 +226,19 @@ caso('GET /api/orders/:id: 404 si no existe y 400 si el id es inválido', async 
     assert.equal((await api('/abc')).status, 400);
 });
 
-caso('Roles: registra Vendedor/Gerente/Admin; Inventario consulta pero no registra', async () => {
+caso('Roles: solo el Vendedor registra; Inventario, Gerente y Admin consultan', async () => {
     assert.equal((await registrar(pedidoValido(), null)).status, 401);
     const inventario = await iniciarSesion(PORT, 'inventario@simo.local');
     assert.equal((await registrar(pedidoValido(), inventario)).status, 403);
     assert.equal((await api(`/${ref.pedido}`, { tokenSesion: inventario })).status, 200);
     const gerente = await iniciarSesion(PORT, 'gerente@simo.local');
-    assert.equal((await registrar({ ...pedidoValido(), lineas: [{ id_producto: ref.kg.id_producto, cantidad: 2 }] }, gerente)).status, 201);
+    assert.equal((await registrar({ ...pedidoValido(), lineas: [{ id_producto: ref.kg.id_producto, cantidad: 2 }] }, gerente)).status, 403);
+    assert.equal((await api(`/${ref.pedido}`, { tokenSesion: gerente })).status, 200);
+    const admin = await iniciarSesion(PORT, 'admin@simo.local');
+    assert.equal((await registrar(pedidoValido(), admin)).status, 403);
+    // EP-04: el alistamiento del Inventario es EN_PREPARACION y LISTO, nada más.
+    assert.equal((await cambiarEstado(ref.pedido, { estado: 'CONFIRMADO' }, inventario)).status, 403);
+    assert.equal((await cambiarEstado(ref.pedido, { estado: 'CONFIRMADO' }, gerente)).status, 403);
 });
 
 // ------------------------------ Cambio de estado (SCRUM-61) ------------------------------
@@ -251,9 +257,10 @@ caso('Ciclo completo con el contrato del frontend: descuenta stock solo al pasar
     assert.equal(preparado.body.estado, 'EN_PREPARACION');
     assert.deepEqual(await stock(ref.stock), { bodega: 5, almacen: 0 }); // 3 del Almacén y 2 de Bodega
 
-    for (const estado of ['LISTO', 'ENTREGADO']) {
-        assert.equal((await cambiarEstado(id, { estado }, inventario)).status, 200);
-    }
+    assert.equal((await cambiarEstado(id, { estado: 'LISTO' }, inventario)).status, 200);
+    // EP-04: entregar es del Vendedor; Inventario solo alista.
+    assert.equal((await cambiarEstado(id, { estado: 'ENTREGADO' }, inventario)).status, 403);
+    assert.equal((await cambiarEstado(id, { estado: 'ENTREGADO' })).status, 200);
     assert.deepEqual(await stock(ref.stock), { bodega: 5, almacen: 0 });
     const { body } = await api(`/${id}`);
     assert.deepEqual(body.pedido.historial.map((h) => h.estado_nuevo), ['REGISTRADO', 'CONFIRMADO', 'EN_PREPARACION', 'LISTO', 'ENTREGADO']);
@@ -391,14 +398,15 @@ caso('Dos conversiones simultáneas del mismo pedido: una sola venta', async () 
     assert.equal(rows[0].n, 1);
 });
 
-caso('Conversión: roles VENDEDOR, GERENTE y ADMIN; /convertir-venta es alias', async () => {
+caso('Conversión: solo el Vendedor; Gerente y Admin leen; /convertir-venta es alias', async () => {
     const id = await pedidoDe(ref.disputado, 1);
     await entregar(id);
     assert.equal((await convertir(id, { metodo_pago: 'EFECTIVO' }, null)).status, 401);
     assert.equal((await convertir(id, { metodo_pago: 'EFECTIVO' }, await iniciarSesion(PORT, 'inventario@simo.local'))).status, 403);
-    const r = await convertir(id, { id_metodo_pago: 1 }, await iniciarSesion(PORT, 'gerente@simo.local'), 'convertir-venta');
+    assert.equal((await convertir(id, { id_metodo_pago: 1 }, await iniciarSesion(PORT, 'gerente@simo.local'), 'convertir-venta')).status, 403);
+    const r = await convertir(id, { id_metodo_pago: 1 }, token, 'convertir-venta');
     assert.equal(r.status, 201);
-    assert.equal(r.body.venta.nombre_usuario, 'Gerente SIMO');
+    assert.equal(r.body.venta.nombre_usuario, 'Vendedor SIMO');
 });
 
 // ------------------------------ Cancelación de pedidos (SCRUM-100, CU-13) ------------------------------
@@ -466,13 +474,14 @@ caso('Cancelar por PATCH /status también entrega el comprobante', async () => {
     assert.deepEqual(await stock(ref.cancelar), { bodega: 7, almacen: 3 });
 });
 
-caso('Cancelación: roles VENDEDOR, GERENTE y ADMIN; /cancelar es alias', async () => {
+caso('Cancelación: solo el Vendedor; /cancelar es alias', async () => {
     const id = await pedidoDe(ref.kg, 1);
     assert.equal((await cancelar(id, { causa: 'x' }, null)).status, 401);
     assert.equal((await cancelar(id, { causa: 'x' }, await iniciarSesion(PORT, 'inventario@simo.local'))).status, 403);
-    const r = await cancelar(id, { causa: 'Lo pidió el cliente' }, await iniciarSesion(PORT, 'gerente@simo.local'), 'cancelar');
+    assert.equal((await cancelar(id, { causa: 'x' }, await iniciarSesion(PORT, 'gerente@simo.local'))).status, 403);
+    const r = await cancelar(id, { causa: 'Lo pidió el cliente' }, token, 'cancelar');
     assert.equal(r.status, 200);
-    assert.equal(r.body.comprobante.nombre_usuario, 'Gerente SIMO');
+    assert.equal(r.body.comprobante.nombre_usuario, 'Vendedor SIMO');
 });
 
 // Una prueba contenedora con subpruebas: compatible con cualquier Node 18

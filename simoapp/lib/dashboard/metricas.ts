@@ -16,6 +16,7 @@ import {
 import { etiquetaSemana, formatoFechaCorta } from "./formato";
 import type {
   ClasificacionRotacion,
+  ComparacionRotacion,
   DatosDashboard,
   Granularidad,
   OpcionPeriodo,
@@ -33,6 +34,7 @@ export const PERIODOS_DASHBOARD: OpcionPeriodo[] = [
   { id: "30d", etiqueta: "30 días", descripcion: "Últimos 30 días" },
   { id: "90d", etiqueta: "90 días", descripcion: "Últimos 90 días" },
   { id: "mes", etiqueta: "Este mes", descripcion: "Del 1.º del mes a hoy" },
+  { id: "personalizado", etiqueta: "Personalizado", descripcion: "Rango personalizado de fechas" },
 ];
 
 // Cuántos productos entran al gráfico de rotación (el resto queda en la tabla).
@@ -85,8 +87,17 @@ function claveFecha(fecha: Date): string {
 export function obtenerRango(
   periodo: PeriodoDashboard,
   ahora: Date = new Date(),
+  rangoPersonalizado?: { desde?: Date | string; hasta?: Date | string },
 ): RangoFechas {
   const hoy = inicioDelDia(ahora);
+
+  if (periodo === "personalizado" && rangoPersonalizado?.desde && rangoPersonalizado?.hasta) {
+    const dInicio = inicioDelDia(new Date(rangoPersonalizado.desde));
+    const dFin = inicioDelDia(new Date(rangoPersonalizado.hasta));
+    const [desde, hasta] = dInicio.getTime() <= dFin.getTime() ? [dInicio, dFin] : [dFin, dInicio];
+    const dias = Math.max(1, Math.round((hasta.getTime() - desde.getTime()) / MS_POR_DIA) + 1);
+    return { desde, hasta, dias };
+  }
 
   if (periodo === "mes") {
     const desde = new Date(hoy.getFullYear(), hoy.getMonth(), 1);
@@ -102,8 +113,8 @@ export function obtenerRango(
 }
 
 // Período inmediatamente anterior y de la misma duración, para la variación
-// de las tarjetas ("+12 % frente a los 30 días previos").
-function obtenerRangoAnterior(rango: RangoFechas): RangoFechas {
+// de las tarjetas o comparación intermensual.
+export function obtenerRangoAnterior(rango: RangoFechas): RangoFechas {
   const hasta = sumarDias(rango.desde, -1);
   return { desde: sumarDias(hasta, -(rango.dias - 1)), hasta, dias: rango.dias };
 }
@@ -349,16 +360,54 @@ export function calcularDashboard(entrada: {
   productos: Producto[];
   periodo: PeriodoDashboard;
   ahora?: Date;
+  rangoPersonalizado?: { desde?: Date | string; hasta?: Date | string };
+  compararPeriodoAnterior?: boolean;
 }): DatosDashboard {
-  const rango = obtenerRango(entrada.periodo, entrada.ahora);
+  const rango = obtenerRango(entrada.periodo, entrada.ahora, entrada.rangoPersonalizado);
   const granularidad = granularidadDe(entrada.periodo);
+
+  const rotacion = calcularRotacionStock(entrada.productos, entrada.ventas, rango);
+
+  let comparacionRotacion: ComparacionRotacion | undefined = undefined;
+  if (entrada.compararPeriodoAnterior) {
+    const rangoAnterior = obtenerRangoAnterior(rango);
+    const rotacionAnteriorList = calcularRotacionStock(entrada.productos, entrada.ventas, rangoAnterior);
+
+    const rotacionPorProductoAnterior = new Map<number, number>();
+    for (const r of rotacionAnteriorList) {
+      rotacionPorProductoAnterior.set(r.idProducto, r.indiceRotacion);
+    }
+
+    const conMovActual = rotacion.filter((p) => p.unidadesVendidas > 0);
+    const promActual =
+      conMovActual.length > 0
+        ? conMovActual.reduce((acc, p) => acc + p.indiceRotacion, 0) / conMovActual.length
+        : 0;
+
+    const conMovAnterior = rotacionAnteriorList.filter((p) => p.unidadesVendidas > 0);
+    const promAnterior =
+      conMovAnterior.length > 0
+        ? conMovAnterior.reduce((acc, p) => acc + p.indiceRotacion, 0) / conMovAnterior.length
+        : 0;
+
+    const diferenciaRotacion = promActual - promAnterior;
+    const porcentajeVariacion = variacion(promActual, promAnterior);
+
+    comparacionRotacion = {
+      rotacionAnterior: promAnterior,
+      diferenciaRotacion,
+      porcentajeVariacion,
+      rotacionPorProductoAnterior,
+    };
+  }
 
   return {
     rango,
     granularidad,
     resumen: calcularResumenVentas(entrada.ventas, rango),
     serie: construirSerieVentas(entrada.ventas, rango, granularidad),
-    rotacion: calcularRotacionStock(entrada.productos, entrada.ventas, rango),
+    rotacion,
+    comparacionRotacion,
     metodosPago: calcularMetodosPago(entrada.ventas, rango),
     valoracion: calcularValoracionInventario(entrada.productos),
   };

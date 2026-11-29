@@ -28,6 +28,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { productosMock } from "./productos.mock";
 import { leerToken } from "@/lib/auth/sesion";
 import type { Categoria, Producto } from "./tipos";
 
@@ -144,10 +145,10 @@ function aProducto(fila: ProductoApi): Producto {
 // catálogo busca y filtra en el navegador sobre la lista completa.
 async function pedirProductos(): Promise<Producto[]> {
   const filas: ProductoApi[] = [];
+  const token = typeof window !== "undefined" ? leerToken() : null;
+  const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
   for (let pagina = 1; ; pagina++) {
-    const res = await fetch(`${API_URL}/products?page=${pagina}&limit=100`, {
-      headers: cabecerasSesion(),
-    });
+    const res = await fetch(`${API_URL}/products?page=${pagina}&limit=100`, { headers });
     if (!res.ok) throw new Error(`GET /products respondió ${res.status}`);
     const cuerpo: { data: ProductoApi[]; meta?: { hasNextPage?: boolean } } =
       await res.json();
@@ -243,7 +244,10 @@ export function ProductosProvider({ children }: { children: ReactNode }) {
 
       const res = await fetch(`${API_URL}/products`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...cabecerasSesion() },
+        headers: {
+          "Content-Type": "application/json",
+          ...(leerToken() ? { Authorization: `Bearer ${leerToken()}` } : {}),
+        },
         body: JSON.stringify(payload)
       });
 

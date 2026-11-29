@@ -4,6 +4,7 @@ import { EmpresaProvider } from "@/components/shell/EmpresaContext";
 import { NotificacionesProvider } from "@/components/notificaciones/NotificacionesContext";
 import VigilanteStockMinimo from "@/components/notificaciones/VigilanteStockMinimo";
 import ContenedorNotificaciones from "@/components/notificaciones/ContenedorNotificaciones";
+import ModalExpiracionSesion from "@/components/auth/ModalExpiracionSesion";
 
 // Centro de notificaciones — El provider de avisos va por dentro del de
 // productos porque el VigilanteStockMinimo necesita leer el catálogo para

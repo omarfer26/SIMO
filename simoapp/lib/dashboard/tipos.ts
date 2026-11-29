@@ -6,8 +6,8 @@
 import type { CodigoMetodoPago } from "@/lib/ventas/tipos";
 
 // Períodos que ofrece el selector del tablero. "mes" es el mes en curso
-// (del día 1 a hoy), no los últimos 30 días.
-export type PeriodoDashboard = "7d" | "30d" | "90d" | "mes";
+// (del día 1 a hoy), no los últimos 30 días. "personalizado" permite elegir desde/hasta.
+export type PeriodoDashboard = "7d" | "30d" | "90d" | "mes" | "personalizado";
 
 export interface OpcionPeriodo {
   id: PeriodoDashboard;
@@ -26,6 +26,14 @@ export interface RangoFechas {
   hasta: Date;
   /** Días calendario que cubre el rango, contando hoy. */
   dias: number;
+}
+
+// Datos de comparación con el período intermensual o anterior equivalente
+export interface ComparacionRotacion {
+  rotacionAnterior: number;
+  diferenciaRotacion: number;
+  porcentajeVariacion: number | null;
+  rotacionPorProductoAnterior: Map<number, number>;
 }
 
 // Un punto (barra) de la serie de ventas: un día o una semana.
@@ -98,6 +106,7 @@ export interface DatosDashboard {
   resumen: ResumenVentas;
   serie: PuntoSerieVentas[];
   rotacion: RotacionProducto[];
+  comparacionRotacion?: ComparacionRotacion;
   metodosPago: UsoMetodoPago[];
   valoracion: ValoracionInventario;
 }
