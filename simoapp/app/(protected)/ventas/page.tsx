@@ -568,7 +568,7 @@ export default function VentasPage() {
                         {cuandoSeGuardo(recuperada.guardadaEn)}).
                       </p>
                       {recuperada.quitados.length > 0 && (
-                        <p class="text-xs">
+                        <p className="text-xs">
                           Se quitaron porque ya no están disponibles:{" "}
                           <strong>{recuperada.quitados.join(", ")}</strong>.
                         </p>
@@ -594,7 +594,7 @@ export default function VentasPage() {
                     canasta.map((item) => (
                       <div key={item.producto.id} className="flex flex-col gap-2 p-3 bg-zinc-50 dark:bg-zinc-800/50 rounded-lg border">
                         <div className="flex justify-between items-start">
-                          <h4 class="text-sm font-medium text-zinc-900 dark:text-zinc-100">
+                          <h4 className="text-sm font-medium text-zinc-900 dark:text-zinc-100">
                             {item.producto.nombre}
                           </h4>
                           <button
