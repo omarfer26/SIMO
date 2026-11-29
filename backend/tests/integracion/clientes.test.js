@@ -51,9 +51,13 @@ async function preparar() {
 }
 
 async function limpiar() {
-    await pool.query(`UPDATE clientes SET estado = FALSE WHERE identificacion LIKE $1`, [`77${SUFIJO}%`]);
-    await pool.end();
-    servidor.kill();
+    // La API se apaga aunque falle la limpieza: si no, la prueba nunca termina
+    try {
+        await pool.query(`UPDATE clientes SET estado = FALSE WHERE identificacion LIKE $1`, [`77${SUFIJO}%`]);
+    } finally {
+        servidor?.kill();
+        await pool.end();
+    }
 }
 
 // --------------------------------- Registro ---------------------------------
@@ -219,6 +223,9 @@ caso('Historial con compras y pedidos: solo suma las ventas completadas (HU-009 
             [ref.ana, ref.vendedor]
         );
         await cliente.query('COMMIT');
+    } catch (error) {
+        await cliente.query('ROLLBACK');
+        throw error;
     } finally {
         cliente.release();
     }
@@ -244,8 +251,8 @@ caso('Historial: valida limit y responde 404 si el cliente no existe', async () 
 
 // Una prueba contenedora con subpruebas: compatible con cualquier Node 18
 test('Gestión de clientes (HU-09)', async (t) => {
-    await preparar();
     try {
+        await preparar();
         for (const [nombre, fn] of casos) {
             await t.test(nombre, fn);
         }

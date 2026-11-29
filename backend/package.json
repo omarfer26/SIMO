@@ -6,7 +6,7 @@
   "scripts": {
     "test": "jest --runInBand",
     "test:pos": "jest tests/sales.pos.test.js --runInBand",
-    "test:integracion": "node -r dotenv/config --test \"tests/integracion/*.test.js\"",
+    "test:integracion": "node -r dotenv/config --test --test-concurrency=1 \"tests/integracion/*.test.js\"",
     "start": "node index.js",
     "dev": "nodemon -r dotenv/config index.js"
   },

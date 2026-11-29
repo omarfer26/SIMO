@@ -67,10 +67,14 @@ async function preparar() {
 }
 
 async function limpiar() {
-    await pool.query(`UPDATE productos SET estado = FALSE WHERE sku LIKE $1`, [`TEST-VTA-%-${SUFIJO}`]);
-    await pool.query(`UPDATE clientes SET estado = FALSE WHERE identificacion LIKE $1`, [`55${SUFIJO}%`]);
-    await pool.end();
-    servidor.kill();
+    // La API se apaga aunque falle la limpieza: si no, la prueba nunca termina
+    try {
+        await pool.query(`UPDATE productos SET estado = FALSE WHERE sku LIKE $1`, [`TEST-VTA-%-${SUFIJO}`]);
+        await pool.query(`UPDATE clientes SET estado = FALSE WHERE identificacion LIKE $1`, [`55${SUFIJO}%`]);
+    } finally {
+        servidor?.kill();
+        await pool.end();
+    }
 }
 
 const nuevoProducto = (letra, extra = {}) => ({
@@ -488,8 +492,8 @@ caso('Auditoría GET /api/audit con el contrato del frontend; solo Gerente y Adm
 // Una prueba contenedora con subpruebas: compatible con cualquier Node 18
 // (before/after de node:test solo existen desde 18.8).
 test('Ventas, traslados, pagos, reportes y auditoría', async (t2) => {
-    await preparar();
     try {
+        await preparar();
         for (const [nombre, fn] of casos) {
             await t2.test(nombre, fn);
         }

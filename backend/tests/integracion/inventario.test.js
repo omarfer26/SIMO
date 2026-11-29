@@ -97,9 +97,13 @@ async function preparar() {
 }
 
 async function limpiar() {
-    await pool.query(`UPDATE productos SET estado = FALSE WHERE sku LIKE $1`, [`TEST-%-${SUFIJO}`]);
-    await pool.end();
-    servidor.kill();
+    // La API se apaga aunque falle la limpieza: si no, la prueba nunca termina
+    try {
+        await pool.query(`UPDATE productos SET estado = FALSE WHERE sku LIKE $1`, [`TEST-%-${SUFIJO}`]);
+    } finally {
+        servidor?.kill();
+        await pool.end();
+    }
 }
 
 // --------------------------------- Caso de éxito ---------------------------------
@@ -446,8 +450,8 @@ caso('Kardex: roles INVENTARIO, ADMIN y GERENTE; el Vendedor no ve costos', asyn
 // Una prueba contenedora con subpruebas: compatible con cualquier Node 18
 // (before/after de node:test solo existen desde 18.8).
 test('Ingreso a Bodega (HU-05)', async (t) => {
-    await preparar();
     try {
+        await preparar();
         for (const [nombre, fn] of casos) {
             await t.test(nombre, fn);
         }

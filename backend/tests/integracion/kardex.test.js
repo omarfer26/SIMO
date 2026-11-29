@@ -56,10 +56,14 @@ async function preparar() {
 }
 
 async function limpiar() {
-    await pool.query(`UPDATE productos SET estado = FALSE WHERE sku = $1`, [`TEST-KAU-${SUFIJO}`]);
-    await pool.query(`UPDATE clientes SET estado = FALSE WHERE identificacion LIKE $1`, [`33${SUFIJO}%`]);
-    await pool.end();
-    servidor.kill();
+    // La API se apaga aunque falle la limpieza: si no, la prueba nunca termina
+    try {
+        await pool.query(`UPDATE productos SET estado = FALSE WHERE sku = $1`, [`TEST-KAU-${SUFIJO}`]);
+        await pool.query(`UPDATE clientes SET estado = FALSE WHERE identificacion LIKE $1`, [`33${SUFIJO}%`]);
+    } finally {
+        servidor?.kill();
+        await pool.end();
+    }
 }
 
 // Observaciones de la auditoría que mencionan los documentos de esta ejecución
@@ -122,8 +126,8 @@ caso('La tarea nocturna ejecuta la misma auditoría y devuelve el resumen', asyn
 // Una prueba contenedora con subpruebas: compatible con cualquier Node 18
 // (before/after de node:test solo existen desde 18.8).
 test('Auditoría del Kardex (SCRUM-169)', async (t2) => {
-    await preparar();
     try {
+        await preparar();
         for (const [nombre, fn] of casos) {
             await t2.test(nombre, fn);
         }

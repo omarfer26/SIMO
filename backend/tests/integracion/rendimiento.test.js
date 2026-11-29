@@ -82,9 +82,13 @@ async function preparar() {
 }
 
 async function limpiar() {
-    await pool.query(`UPDATE clientes SET estado = FALSE WHERE identificacion LIKE $1`, [`44${SUFIJO}%`]);
-    await pool.end();
-    servidor.kill();
+    // La API se apaga aunque falle la limpieza: si no, la prueba nunca termina
+    try {
+        await pool.query(`UPDATE clientes SET estado = FALSE WHERE identificacion LIKE $1`, [`44${SUFIJO}%`]);
+    } finally {
+        servidor?.kill();
+        await pool.end();
+    }
 }
 
 caso('GET /api/orders sin filtro: últimos 180 días y todos los abiertos', async () => {
@@ -156,8 +160,8 @@ caso('El índice de pedidos por fecha (024) existe y lo usa la consulta por rang
 // Una prueba contenedora con subpruebas: compatible con cualquier Node 18
 // (before/after de node:test solo existen desde 18.8).
 test('Rendimiento de consultas (SCRUM-168)', async (t2) => {
-    await preparar();
     try {
+        await preparar();
         for (const [nombre, fn] of casos) {
             await t2.test(nombre, fn);
         }

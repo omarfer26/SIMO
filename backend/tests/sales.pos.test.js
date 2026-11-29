@@ -1,176 +1,46 @@
-﻿const request = require('supertest');
+const request = require('supertest');
 const jwt = require('jsonwebtoken');
 const JWT = require('../src/config/jwt');
 
-jest.mock('../db', () => {
-    const state = {
-        productos: {},
-        ventas: {},
-        detalles: [],
-        nextVentaId: 100,
-        lockQueue: Promise.resolve()
-    };
+// (Camilo, 2026-11-29) — La venta y la anulación las ejecutan fn_registrar_venta
+// y fn_anular_venta en PostgreSQL (migración 020). Acá se simula src/config/db,
+// la conexión que usa TODA la API (db/index.js la reutiliza), y se prueba lo que
+// hace la API: qué le pide a la base y cómo responde. Antes se simulaba solo
+// ../db y las ventas intentaban usar una base real. El stock, la cascada, la
+// concurrencia y la devolución se prueban con una base de verdad en
+// tests/integracion/ventas.test.js.
+jest.mock('../src/config/db', () => ({
+    query: jest.fn(),
+    connect: jest.fn(() => Promise.reject(new Error('Conexión no simulada'))),
+    on: jest.fn(),
+    end: jest.fn(async () => {})
+}));
 
-    const ejecutarConsulta = async (sql, params = [], snapshot = null) => {
-        const q = String(sql).replace(/\s+/g, ' ').trim();
-        const estado = snapshot || state;
-
-        // 1. Validación de sesión en authMiddleware (jwt_blacklist + estado usuario)
-        if (/jwt_blacklist/i.test(q)) {
-            return { rows: [{ cerrada: false, activo: true }], rowCount: 1 };
-        }
-
-        // 2. Consulta de producto
-        if (/SELECT[\s\S]+FROM\s+productos/i.test(q)) {
-            const id = Number(params[0]);
-            const prod = estado.productos[id];
-            return prod ? { rows: [{ ...prod }], rowCount: 1 } : { rows: [], rowCount: 0 };
-        }
-
-        // 3. Inserción de cabecera de venta
-        if (/INSERT\s+INTO\s+ventas/i.test(q)) {
-            const id_venta = ++state.nextVentaId;
-            const venta = {
-                id_venta,
-                id_usuario: params[0],
-                subtotal: params[1] ?? 0,
-                impuestos: params[2] ?? 0,
-                total: params[3] ?? params[1] ?? 0,
-                estado: 'completada'
-            };
-            estado.ventas[id_venta] = venta;
-            return { rows: [{ ...venta }], rowCount: 1 };
-        }
-
-        // 4. Inserción de detalle de venta
-        if (/INSERT\s+INTO\s+detalles_venta/i.test(q)) {
-            estado.detalles.push({
-                id_venta: Number(params[0]),
-                id_producto: Number(params[1]),
-                cantidad: Number(params[2]),
-                precio_unitario: Number(params[3] ?? 0)
-            });
-            return { rows: [], rowCount: 1 };
-        }
-
-        // 5. Actualización de stock en productos (+ o -)
-        if (/UPDATE\s+productos\s+SET/i.test(q)) {
-            const cantidad = Number(params[0]);
-            const id = Number(params[1]);
-            const prod = estado.productos[id];
-            if (!prod) return { rows: [], rowCount: 0 };
-
-            const delta = /stock\s*\+\s*\$1|stock_actual\s*\+\s*\$1/i.test(q) ? cantidad : -cantidad;
-            prod.stock += delta;
-            prod.stock_actual += delta;
-            return { rows: [{ ...prod }], rowCount: 1 };
-        }
-
-        // 6. Consulta de venta existente (anulación)
-        if (/SELECT[\s\S]+FROM\s+ventas/i.test(q)) {
-            const id = Number(params[0]);
-            const venta = estado.ventas[id];
-            return venta ? { rows: [{ ...venta }], rowCount: 1 } : { rows: [], rowCount: 0 };
-        }
-
-        // 7. Consulta de detalles de venta (anulación)
-        if (/SELECT[\s\S]+FROM\s+detalles_venta/i.test(q)) {
-            const id = Number(params[0]);
-            const rows = estado.detalles.filter(d => d.id_venta === id);
-            return { rows, rowCount: rows.length };
-        }
-
-        // 8. Marcar venta como anulada
-        if (/UPDATE\s+ventas\s+SET/i.test(q)) {
-            const id = Number(params[params.length - 1]);
-            if (estado.ventas[id]) {
-                estado.ventas[id].estado = 'anulada';
-                return { rows: [{ ...estado.ventas[id] }], rowCount: 1 };
-            }
-            return { rows: [], rowCount: 0 };
-        }
-
-        return { rows: [], rowCount: 1 };
-    };
-
-    return {
-        query: jest.fn((sql, params) => ejecutarConsulta(sql, params)),
-        connect: jest.fn(async () => {
-            let releaseLock;
-            let snapshot = null;
-            let locked = false;
-
-            const acquireLock = async () => {
-                if (locked) return;
-                locked = true;
-                const prev = state.lockQueue;
-                state.lockQueue = new Promise(resolve => {
-                    releaseLock = resolve;
-                });
-                await prev;
-                snapshot = {
-                    productos: JSON.parse(JSON.stringify(state.productos)),
-                    ventas: JSON.parse(JSON.stringify(state.ventas)),
-                    detalles: JSON.parse(JSON.stringify(state.detalles))
-                };
-            };
-
-            return {
-                query: jest.fn(async (sql, params) => {
-                    const cmd = String(sql).trim().toUpperCase();
-                    if (cmd === 'BEGIN') {
-                        await acquireLock();
-                        return { rows: [], rowCount: 0 };
-                    }
-                    if (cmd === 'COMMIT') {
-                        if (snapshot) {
-                            state.productos = snapshot.productos;
-                            state.ventas = snapshot.ventas;
-                            state.detalles = snapshot.detalles;
-                        }
-                        if (releaseLock) {
-                            releaseLock();
-                            releaseLock = null;
-                        }
-                        return { rows: [], rowCount: 0 };
-                    }
-                    if (cmd === 'ROLLBACK') {
-                        snapshot = null;
-                        if (releaseLock) {
-                            releaseLock();
-                            releaseLock = null;
-                        }
-                        return { rows: [], rowCount: 0 };
-                    }
-                    return ejecutarConsulta(sql, params, snapshot);
-                }),
-                release: jest.fn(() => {
-                    if (releaseLock) {
-                        releaseLock();
-                        releaseLock = null;
-                    }
-                })
-            };
-        }),
-        end: jest.fn(async () => {}),
-        __state: state
-    };
-});
-
-const pool = require('../db');
+const pool = require('../src/config/db');
 const app = require('../index');
 
-const dbState = pool.__state;
+const VENTA = { id_venta: 101, estado: 'COMPLETADA', total: '30000.00' };
+let registrar;
 
-function resetDbState() {
-    dbState.productos = {
-        1: { id_producto: 1, nombre: 'Producto Concurrencia A', precio: 10000, precio_venta: 10000, stock: 5, stock_actual: 5, estado: true },
-        2: { id_producto: 2, nombre: 'Producto Cascada B', precio: 20000, precio_venta: 20000, stock: 1, stock_actual: 1, estado: true }
-    };
-    dbState.ventas = {};
-    dbState.detalles = [];
-    dbState.nextVentaId = 100;
+function simularBase() {
+    pool.query.mockReset();
+    registrar = jest.fn(async () => ({ rows: [{ id_venta: VENTA.id_venta }] }));
+    pool.query.mockImplementation(async (sql, params) => {
+        if (/jwt_blacklist/.test(sql)) return { rows: [{ cerrada: false, activo: true }] };
+        if (/fn_registrar_venta/.test(sql)) return registrar(params);
+        if (/fn_anular_venta/.test(sql)) return { rows: [{ id_venta: params[0], anulada_en: '2026-11-29T15:00:00.000Z' }] };
+        if (/FROM detalles_ventas/.test(sql)) return { rows: [] };
+        if (/FROM ventas v/.test(sql)) return { rows: [{ ...VENTA }] };
+        if (/FROM usuarios u/.test(sql)) return { rows: [{ id_usuario: 1, nombre_completo: 'Administrador SIMO', rol: 'ADMIN' }] };
+        if (/metodos_pago/.test(sql)) return { rows: [{ id_metodo_pago: 1, codigo: 'EFECTIVO' }] };
+        throw new Error(`Consulta no simulada: ${sql}`);
+    });
 }
+
+const llamadasA = (funcion) => pool.query.mock.calls.filter(([sql]) => sql.includes(funcion));
+
+// Igual que responde PostgreSQL cuando no alcanza el stock (RN-01)
+const sinStock = () => Object.assign(new Error('Stock insuficiente'), { code: 'SM019' });
 
 function calcularTotalesCarrito(items, tasaImpuesto = 0.19) {
     return items.reduce(
@@ -203,7 +73,7 @@ describe('Pruebas Unitarias: Cálculos Financieros POS', () => {
     });
 });
 
-describe('Pruebas de Integración y Concurrencia POS (/api/sales)', () => {
+describe('API del POS (/api/sales)', () => {
     let authCookie;
 
     beforeAll(() => {
@@ -215,66 +85,68 @@ describe('Pruebas de Integración y Concurrencia POS (/api/sales)', () => {
         authCookie = `token=${token}`;
     });
 
-    beforeEach(() => {
-        resetDbState();
-    });
+    beforeEach(simularBase);
 
-    test('Rechaza peticiones sin autenticación con 401 Unauthorized', async () => {
+    const vender = (cuerpo) => request(app).post('/api/sales').set('Cookie', authCookie).send(cuerpo);
+
+    test('Rechaza peticiones sin autenticación con 401 y no toca la base', async () => {
         const res = await request(app)
             .post('/api/sales')
             .send({ productos: [{ id_producto: 1, cantidad: 1 }] });
 
         expect(res.statusCode).toBe(401);
+        expect(pool.query).not.toHaveBeenCalled();
     });
 
-    test('Deducción en cascada: aplica ROLLBACK atómico si el segundo producto no tiene stock', async () => {
-        const res = await request(app)
-            .post('/api/sales')
-            .set('Cookie', authCookie)
-            .send({
-                productos: [
-                    { id_producto: 1, cantidad: 2 },
-                    { id_producto: 2, cantidad: 3 }
-                ]
-            });
+    test('Envía todas las líneas en una sola operación e ignora los precios del navegador', async () => {
+        const res = await vender({
+            total: 1,
+            productos: [
+                { id_producto: 1, cantidad: 2, precio_unitario: 1 },
+                { id_producto: 2, cantidad: 3, precio_unitario: 1 }
+            ]
+        });
 
-        expect(res.statusCode).toBe(400);
-        expect(dbState.productos[1].stock).toBe(5);
-        expect(dbState.productos[2].stock).toBe(1);
-    });
-
-    test('Concurrencia: 2 ventas simultáneas sobre stock limitado bloquean fila y evitan stock negativo', async () => {
-        const payload = {
-            productos: [{ id_producto: 1, cantidad: 4 }]
-        };
-
-        const [res1, res2] = await Promise.all([
-            request(app).post('/api/sales').set('Cookie', authCookie).send(payload),
-            request(app).post('/api/sales').set('Cookie', authCookie).send(payload)
+        expect(res.statusCode).toBe(201);
+        expect(res.body.venta.id_venta).toBe(VENTA.id_venta);
+        const llamadas = llamadasA('fn_registrar_venta');
+        expect(llamadas).toHaveLength(1);
+        expect(JSON.parse(llamadas[0][1][2])).toEqual([
+            { id_producto: 1, cantidad: 2 },
+            { id_producto: 2, cantidad: 3 }
         ]);
-
-        const codigos = [res1.statusCode, res2.statusCode].sort();
-
-        expect(codigos).toEqual([201, 400]);
-        expect(dbState.productos[1].stock).toBe(1);
     });
 
-    test('Anulación transaccional: POST /api/sales/:id/annul restaura el stock deducido', async () => {
-        const ventaRes = await request(app)
-            .post('/api/sales')
-            .set('Cookie', authCookie)
-            .send({ productos: [{ id_producto: 1, cantidad: 3 }] });
+    test('Stock insuficiente: responde 409 con el mensaje de la base (RN-01)', async () => {
+        registrar.mockRejectedValueOnce(sinStock());
 
-        expect(ventaRes.statusCode).toBe(201);
-        expect(dbState.productos[1].stock).toBe(2);
+        const res = await vender({ productos: [{ id_producto: 1, cantidad: 2 }, { id_producto: 2, cantidad: 3 }] });
 
-        const idVenta = ventaRes.body.venta?.id_venta ?? ventaRes.body.id_venta ?? 101;
+        expect(res.statusCode).toBe(409);
+        expect(res.body.message).toMatch(/Stock insuficiente/);
+        expect(llamadasA('FROM ventas v')).toHaveLength(0);
+    });
 
-        const annulRes = await request(app)
-            .post(`/api/sales/${idVenta}/annul`)
-            .set('Cookie', authCookie);
+    test('Dos ventas a la vez: si la base rechaza una, la API responde 201 y 409', async () => {
+        registrar.mockResolvedValueOnce({ rows: [{ id_venta: VENTA.id_venta }] }).mockRejectedValueOnce(sinStock());
+        const cuerpo = { productos: [{ id_producto: 1, cantidad: 4 }] };
 
-        expect(annulRes.statusCode).toBe(200);
-        expect(dbState.productos[1].stock).toBe(5);
+        const respuestas = await Promise.all([vender(cuerpo), vender(cuerpo)]);
+
+        expect(respuestas.map((r) => r.statusCode).sort()).toEqual([201, 409]);
+        expect(llamadasA('fn_registrar_venta')).toHaveLength(2);
+    });
+
+    test('Anulación: exige el motivo y la ejecuta con quien la autoriza', async () => {
+        const anular = (cuerpo) => request(app).post(`/api/sales/${VENTA.id_venta}/annul`).set('Cookie', authCookie).send(cuerpo);
+
+        expect((await anular({})).statusCode).toBe(400);
+        expect(llamadasA('fn_anular_venta')).toHaveLength(0);
+
+        const res = await anular({ motivo: 'Devolución del cliente' });
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.autorizado_por).toEqual({ id: 1, nombre: 'Administrador SIMO', rol: 'ADMIN' });
+        expect(llamadasA('fn_anular_venta')[0][1]).toEqual([VENTA.id_venta, 1, 1, 'Devolución del cliente']);
     });
 });
