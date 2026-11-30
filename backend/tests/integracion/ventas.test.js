@@ -464,6 +464,16 @@ caso('Reportes: catálogo con el contrato del frontend y descarga en Excel y PDF
         assert.equal(archivo.datos.subarray(0, r.formato === 'PDF' ? 4 : 2).toString('latin1'), r.formato === 'PDF' ? '%PDF' : 'PK', r.nombre);
         assert.match(archivo.headers.get('content-disposition'), new RegExp(r.formato === 'PDF' ? '\\.pdf"$' : '\\.xlsx"$'));
     }
+    // SCRUM-152: cada reporte se descarga de verdad en el formato pedido
+    for (const r of body.data) {
+        for (const [formato, firma, extension] of [['PDF', '%PDF', 'pdf'], ['EXCEL', 'PK', 'xlsx']]) {
+            const archivo = await api(`/reports/${r.id_reporte}/download?formato=${formato}`, { token: t.admin, crudo: true });
+            assert.equal(archivo.status, 200, `${r.nombre} en ${formato}`);
+            assert.equal(archivo.datos.subarray(0, firma.length).toString('latin1'), firma, `${r.nombre} en ${formato}`);
+            assert.match(archivo.headers.get('content-disposition'), new RegExp(`\\.${extension}"$`));
+        }
+    }
+    assert.equal((await api('/reports/1/download?formato=WORD', { token: t.admin })).status, 400);
     // Ya descargados, el listado informa el tamaño real de cada archivo
     const despues = (await api('/reports', { token: t.gerente })).body.data;
     assert.ok(despues.every((r) => r.tamano_bytes > 0));
