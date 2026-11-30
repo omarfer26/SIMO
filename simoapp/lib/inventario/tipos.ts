@@ -50,6 +50,27 @@ export interface AjusteRegistrado {
   saldoAlmacen: number;
 }
 
+// SCRUM-94 (Camilo, 2026-11-29) — Ingreso de mercancía a Bodega (HU-05): un
+// movimiento ENTRADA_COMPRA. Quien registra lo saca el backend de la sesión.
+export interface DatosIngreso {
+  idProducto: number;
+  cantidad: number;
+  /** null = el backend usa el precio de compra del producto. */
+  costoUnitario: number | null;
+  /** Ej.: número de la factura del proveedor. */
+  documento: string;
+  observacion: string;
+}
+
+// Lo que responde el servicio cuando el ingreso quedó registrado.
+export interface IngresoRegistrado {
+  idMovimiento: number;
+  cantidad: number;
+  /** Saldos del producto DESPUÉS del ingreso. */
+  saldoBodega: number;
+  saldoAlmacen: number;
+}
+
 // SCRUM-39 (Camilo) — Una fila del Kardex de un producto. Sigue lo que
 // devuelve fn_kardex_producto (backend/db/migrations/012_saldo_kardex.sql):
 // cada movimiento con lo que entró y salió de cada ubicación, los saldos

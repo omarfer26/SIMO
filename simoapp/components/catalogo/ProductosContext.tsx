@@ -29,11 +29,14 @@ import {
   type ReactNode,
 } from "react";
 import { productosMock } from "./productos.mock";
+import { isAxiosError } from "axios";
+import apiClient from "@/lib/apiClient";
 import { API_URL } from "@/lib/apiUrl";
 import { leerToken } from "@/lib/auth/sesion";
+import { permiteDecimales } from "@/lib/inventario/validaciones";
 import type { Categoria, Producto } from "./tipos";
 
-type ProductoNuevo = Omit<Producto, "id" | "stockActual" | "stockBodega" | "stockAlmacen" | "estado">;
+export type ProductoNuevo = Omit<Producto, "id" | "stockActual" | "stockBodega" | "stockAlmacen" | "estado">;
 
 // SCRUM-155 (Camilo) — Resultado de crear un producto. Antes la función no
 // devolvía nada: si el backend lo rechazaba salía un alert() y el formulario
@@ -41,7 +44,7 @@ type ProductoNuevo = Omit<Producto, "id" | "stockActual" | "stockBodega" | "stoc
 // qué campo (para pintar el error debajo de ese campo).
 export type ResultadoAgregarProducto =
   | { ok: true }
-  | { ok: false; mensaje: string; campo?: "codigo" | "precioVenta" };
+  | { ok: false; mensaje: string; campo?: "codigo" | "precioVenta" | "unidadMedida" };
 
 // De dónde salió la lista que se está mostrando.
 export type OrigenProductos = "cargando" | "backend" | "error";
@@ -52,6 +55,11 @@ interface ProductosContextValue {
   /** Momento del último GET /products que sí respondió (null si aún no hay). */
   ultimaSincronizacion: Date | null;
   agregarProducto: (datos: ProductoNuevo) => Promise<ResultadoAgregarProducto>;
+  /** SCRUM-30 (Camilo) — Guarda SOLO los campos que vienen en `cambios`. */
+  editarProducto: (
+    id: number,
+    cambios: Partial<ProductoNuevo>,
+  ) => Promise<ResultadoAgregarProducto>;
   descontarStock: (vendidos: { id: number; cantidad: number }[]) => void;
   reponerStock: (devueltos: { id: number; cantidad: number }[]) => void;
   actualizarUbicaciones: (id: number, saldoBodega: number, saldoAlmacen: number) => void;
@@ -117,6 +125,38 @@ const NOMBRE_UNIDAD: Record<number, string> = {
   3: "Gramo",
   4: "Litro",
 };
+
+const ID_CATEGORIA: Record<string, number> = {
+  "Electrónica": 1,
+  "Ropa": 2,
+  "Ferretería": 3,
+  "Papelería": 4,
+  "Hogar": 5,
+};
+
+// (Camilo) — IDs de la tabla `unidades_medida` del esquema de Ramón
+// (003_catalogo.sql). El formulario tiene la unidad como texto libre, así que
+// se aceptan nombre y abreviatura.
+const ID_UNIDAD: Record<string, number> = {
+  "unidad": 1, "und": 1,
+  "kilogramo": 2, "kg": 2,
+  "gramo": 3, "g": 3,
+  "litro": 4, "litros": 4, "l": 4,
+};
+
+// SCRUM-155 (Camilo) — A qué campo del formulario pertenece el rechazo del
+// backend. 409 = SKU repetido (eso solo lo sabe la base de datos). La regla de
+// precios se reconoce por su texto (REGLA_PRECIO en
+// backend/src/routes/productos.routes.js).
+function aRechazo(status: number, mensajeBackend: unknown): ResultadoAgregarProducto {
+  const mensaje =
+    typeof mensajeBackend === "string"
+      ? mensajeBackend
+      : `El servidor respondió con el código ${status}.`;
+  if (status === 409) return { ok: false, mensaje, campo: "codigo" };
+  if (/precio de venta/i.test(mensaje)) return { ok: false, mensaje, campo: "precioVenta" };
+  return { ok: false, mensaje };
+}
 
 function aProducto(fila: ProductoApi): Producto {
   return {
@@ -211,31 +251,14 @@ export function ProductosProvider({ children }: { children: ReactNode }) {
 
   async function agregarProducto(datos: ProductoNuevo): Promise<ResultadoAgregarProducto> {
     try {
-      const categoryMap: Record<string, number> = {
-        "Electrónica": 1,
-        "Ropa": 2,
-        "Ferretería": 3,
-        "Papelería": 4,
-        "Hogar": 5
-      };
-
-      // (Camilo) — IDs de la tabla `unidades_medida` del esquema de Ramón
-      // (003_catalogo.sql). El formulario tiene la unidad como texto libre,
-      // así que se aceptan nombre y abreviatura; si no coincide, "Unidad".
-      const unitMap: Record<string, number> = {
-        "unidad": 1, "und": 1,
-        "kilogramo": 2, "kg": 2,
-        "gramo": 3, "g": 3,
-        "litro": 4, "litros": 4, "l": 4
-      };
-
       // (Camilo) — Nombres de campos alineados con el POST /api/products de
       // la rama back-end (sku, id_unidad, stock mínimo por bodega/almacén).
       // El formulario tiene un solo stock mínimo: se envía como el de bodega
       // y el de almacén queda en 0 (valor por defecto del backend).
       const payload = {
-        id_categoria: categoryMap[datos.categoria] || 1,
-        id_unidad: unitMap[datos.unidadMedida.trim().toLowerCase()] || 1,
+        id_categoria: ID_CATEGORIA[datos.categoria] || 1,
+        // Al crear, una unidad desconocida queda como "Unidad".
+        id_unidad: ID_UNIDAD[datos.unidadMedida.trim().toLowerCase()] || 1,
         sku: datos.codigo,
         nombre: datos.nombre,
         descripcion: datos.descripcion,
@@ -255,19 +278,10 @@ export function ProductosProvider({ children }: { children: ReactNode }) {
       });
 
       // SCRUM-155 (Camilo) — Sin alert(): el error vuelve al formulario.
-      // 409 = SKU repetido (eso solo lo sabe la base de datos). El mensaje
-      // de la regla de precios se reconoce por su texto (REGLA_PRECIO en
-      // backend/src/routes/productos.routes.js).
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({}));
         console.error("El backend rechazó el producto:", errorData);
-        const mensaje: string =
-          typeof errorData?.message === "string"
-            ? errorData.message
-            : `El servidor respondió con el código ${res.status}.`;
-        if (res.status === 409) return { ok: false, mensaje, campo: "codigo" };
-        if (/precio de venta/i.test(mensaje)) return { ok: false, mensaje, campo: "precioVenta" };
-        return { ok: false, mensaje };
+        return aRechazo(res.status, errorData?.message);
       }
 
       const { producto } = await res.json();
@@ -293,6 +307,68 @@ export function ProductosProvider({ children }: { children: ReactNode }) {
         mensaje: "No se pudo conectar con el servidor. Revisa tu conexión e intenta de nuevo.",
       };
     }
+  }
+
+  // SCRUM-30 (Camilo, 2026-11-29) — Edita un producto (PUT /api/products/:id).
+  // Solo manda lo que cambió: lo demás queda como está en la base, aunque otra
+  // persona lo haya cambiado mientras tanto. El cambio de precio queda en la
+  // auditoría (lo hace la base).
+  async function editarProducto(
+    id: number,
+    cambios: Partial<ProductoNuevo>,
+  ): Promise<ResultadoAgregarProducto> {
+    const guardado = { ...cambios };
+    let idUnidad: number | undefined;
+
+    if (cambios.unidadMedida !== undefined) {
+      // Al editar no se asume "Unidad": cambiaría la unidad sin avisar.
+      idUnidad = ID_UNIDAD[cambios.unidadMedida.trim().toLowerCase()];
+      if (idUnidad === undefined) {
+        return {
+          ok: false,
+          campo: "unidadMedida",
+          mensaje: "Usa Unidad, Kilogramo, Gramo o Litro.",
+        };
+      }
+      guardado.unidadMedida = NOMBRE_UNIDAD[idUnidad];
+      const actual = productos.find((p) => p.id === id);
+      const tieneDecimales =
+        actual !== undefined &&
+        !(Number.isInteger(actual.stockBodega) && Number.isInteger(actual.stockAlmacen));
+      if (tieneDecimales && !permiteDecimales(guardado.unidadMedida)) {
+        return {
+          ok: false,
+          campo: "unidadMedida",
+          mensaje: "El stock actual tiene decimales y esa unidad solo admite enteros.",
+        };
+      }
+    }
+
+    try {
+      await apiClient.put(`/products/${id}`, {
+        id_categoria: cambios.categoria && ID_CATEGORIA[cambios.categoria],
+        id_unidad: idUnidad,
+        sku: cambios.codigo,
+        nombre: cambios.nombre,
+        descripcion: cambios.descripcion,
+        precio_compra: cambios.precioCompra,
+        precio_venta: cambios.precioVenta,
+        stock_minimo_bodega: cambios.stockMinimo,
+      });
+    } catch (error) {
+      if (isAxiosError(error) && error.response) {
+        return aRechazo(error.response.status, error.response.data?.message);
+      }
+      return {
+        ok: false,
+        mensaje: "No se pudo confirmar el cambio con el servidor. Revisa tu conexión e intenta de nuevo.",
+      };
+    }
+
+    setProductos((actuales) =>
+      actuales.map((producto) => (producto.id === id ? { ...producto, ...guardado } : producto)),
+    );
+    return { ok: true };
   }
 
   // SCRUM-50 (Camilo) — Después de confirmar una venta en el POS, resta lo
@@ -369,6 +445,7 @@ export function ProductosProvider({ children }: { children: ReactNode }) {
         origen,
         ultimaSincronizacion,
         agregarProducto,
+        editarProducto,
         descontarStock,
         reponerStock,
         actualizarUbicaciones,

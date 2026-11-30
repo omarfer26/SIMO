@@ -34,6 +34,10 @@ interface BusquedaCatalogoProps {
   onTrasladar?: (producto: Producto) => void;
   /** SCRUM-38 (Camilo) — Si se pasa, cada tarjeta muestra "Ajustar stock". */
   onAjustar?: (producto: Producto) => void;
+  /** SCRUM-94 (Camilo) — Si se pasa, cada tarjeta muestra "Ingresar a Bodega". */
+  onIngresar?: (producto: Producto) => void;
+  /** SCRUM-30 (Camilo) — Si se pasa, cada tarjeta muestra el enlace "Editar". */
+  hrefEditar?: (producto: Producto) => string;
   /** SCRUM-39 (Camilo) — Si se pasa, cada tarjeta muestra el enlace "Ver Kardex". */
   hrefKardex?: (producto: Producto) => string;
 }
@@ -45,6 +49,8 @@ export default function BusquedaCatalogo({
   productos,
   onTrasladar,
   onAjustar,
+  onIngresar,
+  hrefEditar,
   hrefKardex,
 }: BusquedaCatalogoProps) {
   const [texto, setTexto] = useState("");
@@ -272,8 +278,20 @@ export default function BusquedaCatalogo({
                 {/* SCRUM-38 (Camilo) — Los botones de la tarjeta van en una
                     fila (si no caben, uno debajo del otro). "Ajustar stock" nunca se deshabilita: un producto
                     inactivo o agotado también puede necesitar corrección. */}
-                {(onTrasladar || onAjustar) && (
+                {(onIngresar || onTrasladar || onAjustar || hrefEditar) && (
                   <div className="flex flex-wrap gap-2">
+                    {/* SCRUM-94 — La base no recibe ingresos de un producto inactivo. */}
+                    {onIngresar && (
+                      <button
+                        type="button"
+                        onClick={() => onIngresar(producto)}
+                        disabled={producto.estado !== "Activo"}
+                        title={producto.estado !== "Activo" ? "El producto está inactivo" : undefined}
+                        className="flex-1 whitespace-nowrap rounded-md border border-zinc-300 px-3 py-1.5 text-xs font-medium text-zinc-700 transition-colors enabled:hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-300 dark:enabled:hover:bg-zinc-800"
+                      >
+                        Ingresar a Bodega
+                      </button>
+                    )}
                     {onTrasladar && (
                       <button
                         type="button"
@@ -299,6 +317,14 @@ export default function BusquedaCatalogo({
                       >
                         Ajustar stock
                       </button>
+                    )}
+                    {hrefEditar && (
+                      <Link
+                        href={hrefEditar(producto)}
+                        className="flex-1 text-center whitespace-nowrap rounded-md border border-zinc-300 px-3 py-1.5 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                      >
+                        Editar
+                      </Link>
                     )}
                   </div>
                 )}
