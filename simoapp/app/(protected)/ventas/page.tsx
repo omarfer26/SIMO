@@ -124,8 +124,10 @@ export default function VentasPage() {
     let activo = true;
 
     async function cargarCajeros() {
-      const rolSesion = leerRol();
-      if (rolSesion !== "ADMIN" && rolSesion !== "GERENTE") {
+      // SCRUM-120 (Camilo, 2026-11-29) — Solo el Vendedor opera el POS (EP-03),
+      // así que es quien necesita elegir al vendedor en turno. La API ya le
+      // permite ver el listado.
+      if (!puedeOperarPOS(leerRol())) {
         if (!activo) return;
         setCajerosDisponibles([]);
         setCajeroActual(null);
@@ -136,7 +138,7 @@ export default function VentasPage() {
       try {
         const lista = await listarUsuarios();
         if (!activo) return;
-        const activos = lista.filter((u) => u.activo);
+        const activos = lista.filter((u) => u.activo && puedeOperarPOS(u.rol));
         setCajerosDisponibles(activos);
 
         const idSesion = leerIdUsuario();
@@ -792,6 +794,13 @@ export default function VentasPage() {
                 `${formatoMoneda.format(venta.total)}` +
                 (cambio > 0 ? ` · Cambio ${formatoMoneda.format(cambio)}` : ""),
             });
+            if (venta.falloComprobante) {
+              avisar({
+                variante: "aviso",
+                titulo: "No se pudo guardar el comprobante",
+                detalle: `La venta #${venta.idVenta} sí quedó registrada. No la repitas; guarda el comprobante aparte.`,
+              });
+            }
           }}
         />
       </Modal>

@@ -64,6 +64,8 @@ export interface VentaRegistrada {
   idVenta: number;
   fecha: string;
   total: number;
+  /** SCRUM-73 — true si la venta quedó bien pero no se pudo subir su comprobante. */
+  falloComprobante?: boolean;
 }
 
 // SCRUM-Anulacion: Estado de una venta

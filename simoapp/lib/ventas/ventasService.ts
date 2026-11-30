@@ -17,10 +17,8 @@
 //     detalles: [{ id_producto, cantidad, precio_unitario }]
 //     referencia_pago?: string                  (SCRUM-73; solo Nequi, Daviplata, Transferencia)
 //   }
-//   El comprobante (imagen o PDF, SCRUM-73) todavía no se sube: el backend no
-//   tiene dónde guardarlo. Propuesta: mandar la venta como multipart/form-data
-//   con el archivo en el campo `comprobante`, o un endpoint aparte
-//   POST /api/sales/:id/comprobante.
+//   El comprobante (imagen o PDF, SCRUM-73) se sube aparte, cuando la venta ya
+//   quedó registrada: ver comprobanteService.ts.
 //   Responde 201: { message, venta: { id_venta, fecha_venta, total } }
 //   Errores: 400 dato inválido, 409 stock insuficiente (RN-01).
 // El backend debe recalcular subtotal y total con sus propios precios y
@@ -29,6 +27,7 @@
 
 import { isAxiosError } from "axios";
 import apiClient from "@/lib/apiClient";
+import { subirComprobante } from "./comprobanteService";
 import type { DatosVenta, VentaRegistrada } from "./tipos";
 
 const USAR_MOCK = process.env.NEXT_PUBLIC_VENTAS_MOCK === "true";
@@ -64,10 +63,14 @@ export async function registrarVenta(datos: DatosVenta): Promise<VentaRegistrada
         precio_unitario: item.producto.precioVenta,
       })),
     });
+    const comprobante = datos.soportePago?.comprobante;
     return {
       idVenta: data.venta.id_venta,
       fecha: data.venta.fecha_venta,
       total: Number(data.venta.total),
+      falloComprobante: comprobante
+        ? !(await subirComprobante(data.venta.id_venta, comprobante))
+        : false,
     };
   } catch (error) {
     if (!isAxiosError(error)) throw new ErrorVenta("servidor", "Error inesperado.");

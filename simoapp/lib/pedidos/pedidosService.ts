@@ -54,6 +54,7 @@
 
 import { isAxiosError } from "axios";
 import apiClient from "@/lib/apiClient";
+import { subirComprobante } from "@/lib/ventas/comprobanteService";
 import { anexarVentaHistorial, listarVentas } from "@/lib/ventas/anulacionService";
 import { METODOS_PAGO } from "@/lib/ventas/tipos";
 import {
@@ -270,16 +271,19 @@ export async function convertirPedidoEnVenta(
     const { data } = await apiClient.post(`/orders/${idPedido}/convert-to-sale`, {
       metodo_pago: datos.metodoPago,
       descuento: datos.descuento > 0 ? datos.descuento : undefined,
-      // SCRUM-73 — El endpoint de Ramón todavía no lo guarda (lo ignora sin
-      // error). El comprobante no se manda: ver ventasService.ts.
+      // SCRUM-73 — El comprobante se sube después: ver comprobanteService.ts.
       referencia_pago: datos.soportePago?.referencia || undefined,
     });
+    const comprobante = datos.soportePago?.comprobante;
     return {
       idVenta: data.venta.id_venta,
       idPedido,
       descuento: Number(data.venta.descuento),
       total: Number(data.venta.total),
       metodoPago: data.venta.nombre_metodo_pago ?? nombreMetodo(datos.metodoPago),
+      falloComprobante: comprobante
+        ? !(await subirComprobante(data.venta.id_venta, comprobante))
+        : false,
     };
   } catch (error) {
     throw aErrorPedido(error);
