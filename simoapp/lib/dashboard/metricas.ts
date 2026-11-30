@@ -84,6 +84,16 @@ function claveFecha(fecha: Date): string {
   return `${fecha.getFullYear()}-${mes}-${dia}`;
 }
 
+// SCRUM-151 (Camilo, 2026-11-29) — new Date("2026-11-29") es medianoche UTC:
+// en Colombia (UTC-5) todavía es el día 28. Un día sin hora se arma con la
+// fecha local para que sea el mismo que se eligió.
+function aFechaLocal(valor: Date | string): Date {
+  const partes = typeof valor === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(valor) : null;
+  return partes
+    ? new Date(Number(partes[1]), Number(partes[2]) - 1, Number(partes[3]))
+    : new Date(valor);
+}
+
 export function obtenerRango(
   periodo: PeriodoDashboard,
   ahora: Date = new Date(),
@@ -92,8 +102,8 @@ export function obtenerRango(
   const hoy = inicioDelDia(ahora);
 
   if (periodo === "personalizado" && rangoPersonalizado?.desde && rangoPersonalizado?.hasta) {
-    const dInicio = inicioDelDia(new Date(rangoPersonalizado.desde));
-    const dFin = inicioDelDia(new Date(rangoPersonalizado.hasta));
+    const dInicio = inicioDelDia(aFechaLocal(rangoPersonalizado.desde));
+    const dFin = inicioDelDia(aFechaLocal(rangoPersonalizado.hasta));
     const [desde, hasta] = dInicio.getTime() <= dFin.getTime() ? [dInicio, dFin] : [dFin, dInicio];
     const dias = Math.max(1, Math.round((hasta.getTime() - desde.getTime()) / MS_POR_DIA) + 1);
     return { desde, hasta, dias };

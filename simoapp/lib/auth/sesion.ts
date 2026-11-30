@@ -25,6 +25,12 @@ import type { CodigoRol, SesionIniciada } from "./tipos";
 // El backend firma el JWT con 30 minutos de vida (RNF-05); la cookie dura lo mismo.
 const DURACION_SEGUNDOS = 30 * 60;
 
+// SCRUM-147 (Camilo, 2026-11-29) — El rol, el id y el correo duran más que la
+// sesión: al vencer, la pantalla debe seguir igual y la ventana para volver a
+// entrar debe saber quién era. No dan ningún permiso: sin la cookie `sesion`
+// el middleware lleva a /login, y los datos los protege el backend.
+const DURACION_USUARIO_SEGUNDOS = 8 * 60 * 60;
+
 function escribirCookie(nombre: string, valor: string, maxAge: number) {
   document.cookie = `${nombre}=${encodeURIComponent(valor)}; path=/; max-age=${maxAge}; SameSite=Lax`;
 }
@@ -44,10 +50,10 @@ export function guardarSesion(sesion: SesionIniciada) {
     escribirCookie("token", "", 0); // borra el "undefined" de la versión anterior
   }
   escribirCookie("sesion", String(Date.now() + DURACION_SEGUNDOS * 1000), DURACION_SEGUNDOS);
-  escribirCookie("role", sesion.usuario.rol, DURACION_SEGUNDOS);
-  escribirCookie("userId", String(sesion.usuario.id), DURACION_SEGUNDOS);
+  escribirCookie("role", sesion.usuario.rol, DURACION_USUARIO_SEGUNDOS);
+  escribirCookie("userId", String(sesion.usuario.id), DURACION_USUARIO_SEGUNDOS);
   if (sesion.usuario.correo) {
-    escribirCookie("userEmail", sesion.usuario.correo, DURACION_SEGUNDOS);
+    escribirCookie("userEmail", sesion.usuario.correo, DURACION_USUARIO_SEGUNDOS);
   }
 }
 

@@ -4,7 +4,7 @@
 // Permite al cajero, vendedor o administrador re-autenticarse rápidamente
 // sin perder el formulario, canasta o datos en pantalla.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Button from "@/components/ui/Button";
 import InputText from "@/components/ui/InputText";
 import { Spinner } from "@/components/ui/Spinner";
@@ -26,7 +26,10 @@ export default function ModalExpiracionSesion() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [enviando, setEnviando] = useState(false);
-  const correoActual = leerCorreoUsuario() || "usuario@empresa.com";
+  // (Camilo, 2026-11-29) — Sin correo no se intenta entrar: un correo inventado
+  // siempre falla y gasta los intentos permitidos. Solo queda ir al login.
+  const correoActual = leerCorreoUsuario();
+  const ultimaExpiracion = useRef<number | null>(null);
 
   // 1. Escuchar notificaciones pasivas de 401 desde el interceptor de Axios
   useEffect(() => {
@@ -40,14 +43,10 @@ export default function ModalExpiracionSesion() {
   // 2. Monitoreo pasivo preventivo del tiempo de expiración del JWT (30 min)
   useEffect(() => {
     const verificarTiempo = () => {
-      const expMs = obtenerExpiracionToken();
-      if (!expMs) return;
-
-      const ahora = Date.now();
-      const difMs = expMs - ahora;
-
-      if (difMs <= 0) {
-        // Token vencido
+      // La cookie `sesion` desaparece justo al vencer, por eso se recuerda la
+      // última hora leída. Si desaparece antes, fue un cierre de sesión.
+      ultimaExpiracion.current = obtenerExpiracionToken() ?? ultimaExpiracion.current;
+      if (ultimaExpiracion.current !== null && ultimaExpiracion.current <= Date.now()) {
         setAbierto(true);
       }
     };
@@ -59,7 +58,7 @@ export default function ModalExpiracionSesion() {
 
   async function reautenticar(e: React.FormEvent) {
     e.preventDefault();
-    if (!password.trim() || enviando) return;
+    if (!correoActual || !password.trim() || enviando) return;
 
     setEnviando(true);
     setError("");
@@ -131,7 +130,7 @@ export default function ModalExpiracionSesion() {
               Usuario en sesión
             </label>
             <div className="mt-1 flex items-center justify-between rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold text-zinc-800 dark:border-zinc-800 dark:bg-zinc-800 dark:text-zinc-200">
-              <span>{correoActual}</span>
+              <span>{correoActual ?? "Vuelve a iniciar sesión desde el inicio"}</span>
               <span className="rounded bg-zinc-200 px-1.5 py-0.5 text-[10px] text-zinc-600 dark:bg-zinc-700 dark:text-zinc-300">
                 Bloqueado temporalmente
               </span>
@@ -147,7 +146,7 @@ export default function ModalExpiracionSesion() {
             placeholder="Ingresa tu contraseña para reanudar"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            disabled={enviando}
+            disabled={enviando || !correoActual}
           />
 
           <div className="flex items-center justify-between gap-3 pt-2">
@@ -161,7 +160,7 @@ export default function ModalExpiracionSesion() {
               Cerrar sesión e ir al inicio
             </Button>
 
-            <Button type="submit" disabled={enviando || !password.trim()}>
+            <Button type="submit" disabled={enviando || !correoActual || !password.trim()}>
               {enviando ? (
                 <>
                   <Spinner size="sm" color="white" />
