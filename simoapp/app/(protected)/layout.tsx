@@ -21,6 +21,9 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
           <VigilanteStockMinimo />
           <Shell>{children}</Shell>
           <ContenedorNotificaciones />
+          {/* SCRUM-147 — Sin esto, al vencer la sesión las peticiones quedan
+              esperando una ventana que nunca aparece. */}
+          <ModalExpiracionSesion />
         </NotificacionesProvider>
       </ProductosProvider>
     </EmpresaProvider>

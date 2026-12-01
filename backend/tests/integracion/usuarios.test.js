@@ -54,10 +54,14 @@ async function iniciarServidor() {
 }
 
 async function detenerServidor() {
-    await pool.query(`UPDATE usuarios SET estado = TRUE WHERE usuario = 'admin'`);
-    await pool.query(`DELETE FROM usuarios WHERE usuario LIKE $1`, [`%${SUFIJO}`]);
-    await pool.end();
-    servidor.kill();
+    // La API se apaga aunque falle la limpieza: si no, la prueba nunca termina
+    try {
+        await pool.query(`UPDATE usuarios SET estado = TRUE WHERE usuario = 'admin'`);
+        await pool.query(`DELETE FROM usuarios WHERE usuario LIKE $1`, [`%${SUFIJO}`]);
+    } finally {
+        servidor?.kill();
+        await pool.end();
+    }
 }
 
 // ------------------------------- GET /api/users -------------------------------
@@ -354,8 +358,8 @@ caso('Contrato del frontend: GET ?limit=100 devuelve data[] con id, nombre, corr
 // Una prueba contenedora con subpruebas: compatible con cualquier Node 18
 // (before/after de node:test solo existen desde 18.8).
 test('Módulo de usuarios', async (t) => {
-    await iniciarServidor();
     try {
+        await iniciarServidor();
         for (const [nombre, fn] of casos) {
             await t.test(nombre, fn);
         }

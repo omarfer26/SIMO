@@ -16,6 +16,7 @@ import Link from "next/link";
 import BusquedaCatalogo from "@/components/catalogo/BusquedaCatalogo";
 import { useProductos } from "@/components/catalogo/ProductosContext";
 import FormularioAjuste from "@/components/inventario/FormularioAjuste";
+import FormularioIngreso from "@/components/inventario/FormularioIngreso";
 import FormularioTraslado, { type PasoTraslado } from "@/components/inventario/FormularioTraslado";
 import { puedeGestionarCatalogo, puedeVerKardex } from "@/lib/auth/permisos";
 import { useRolSesion } from "@/lib/auth/useRolSesion";
@@ -54,6 +55,11 @@ export default function CatalogoPage() {
   const [ajustando, setAjustando] = useState(false);
   const [idAjuste, setIdAjuste] = useState<number | null>(null);
   const productoAjuste = productos.find((p) => p.id === idAjuste);
+
+  // SCRUM-94 (Camilo) — Modal de ingreso a Bodega, igual que los anteriores.
+  const [ingresando, setIngresando] = useState(false);
+  const [idIngreso, setIdIngreso] = useState<number | null>(null);
+  const productoIngreso = productos.find((p) => p.id === idIngreso);
 
   const mostrarAviso = (mensaje: string) => {
     setAviso(mensaje);
@@ -126,6 +132,18 @@ export default function CatalogoPage() {
             hrefKardex={
               verKardex ? (producto) => `/kardex?producto=${producto.id}` : undefined
             }
+            hrefEditar={
+              gestiona ? (producto) => `/formuProductos?id=${producto.id}` : undefined
+            }
+            onIngresar={
+              gestiona
+                ? (producto) => {
+                    setIdIngreso(producto.id);
+                    setAperturas((n) => n + 1);
+                    setIngresando(true);
+                  }
+                : undefined
+            }
             onAjustar={
               gestiona
                 ? (producto) => {
@@ -160,6 +178,30 @@ export default function CatalogoPage() {
                 `Traslado #${traslado.idMovimiento} registrado: ${formatoCantidad.format(traslado.cantidad)} ` +
                   `de ${productoTraslado.nombre} pasaron a Almacén` +
                   (responsable ? ` (entregó ${responsable}).` : "."),
+              );
+            }}
+          />
+        )}
+      </Modal>
+
+      <Modal
+        isOpen={ingresando}
+        onClose={() => setIngresando(false)}
+        title="Ingresar mercancía a Bodega"
+        maxWidth="lg"
+        closeOnBackdropClick={false}
+      >
+        {productoIngreso && (
+          <FormularioIngreso
+            key={aperturas}
+            producto={productoIngreso}
+            onCancelar={() => setIngresando(false)}
+            onRegistrado={(ingreso) => {
+              actualizarUbicaciones(productoIngreso.id, ingreso.saldoBodega, ingreso.saldoAlmacen);
+              setIngresando(false);
+              mostrarAviso(
+                `Ingreso #${ingreso.idMovimiento} registrado: +${formatoCantidad.format(ingreso.cantidad)} ` +
+                  `de ${productoIngreso.nombre} en Bodega.`,
               );
             }}
           />

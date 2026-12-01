@@ -440,6 +440,13 @@ function buscarReporte(id) {
     return CATALOGO.find((r) => r.id === Number(id)) || null;
 }
 
+// SCRUM-152 (Camilo, 2026-11-29) — El mismo reporte en otro formato. Lleva su
+// propio id en la caché para no mezclarse con el archivo original.
+function conFormato(reporte, formato) {
+    if (!formato || formato === reporte.formato) return reporte;
+    return { ...reporte, formato, id: `${reporte.id}-${formato}` };
+}
+
 const enCurso = new Map(); // id -> promesa: dos pedidos simultáneos generan una sola vez
 
 async function construirArchivo(reporte) {
@@ -517,4 +524,4 @@ function listarReportes() {
     });
 }
 
-module.exports = { listarReportes, buscarReporte, generarReporte, refrescarEnSegundoPlano };
+module.exports = { listarReportes, buscarReporte, conFormato, generarReporte, refrescarEnSegundoPlano };

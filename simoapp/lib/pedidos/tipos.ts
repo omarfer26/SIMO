@@ -115,4 +115,6 @@ export interface VentaDePedido {
   total: number;
   /** Nombre legible del método ("Nequi"), para el aviso de éxito. */
   metodoPago: string;
+  /** SCRUM-73 — true si la venta quedó bien pero no se pudo subir su comprobante. */
+  falloComprobante?: boolean;
 }

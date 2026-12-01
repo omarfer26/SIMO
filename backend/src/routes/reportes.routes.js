@@ -3,7 +3,7 @@
 // Contrato del frontend: simoapp/lib/reportes/reportesService.ts
 const express = require('express');
 const { verificarToken, verificarRol } = require('../../middleware/authMiddleware');
-const { listarReportes, buscarReporte, generarReporte } = require('../services/reportes.service');
+const { listarReportes, buscarReporte, conFormato, generarReporte } = require('../services/reportes.service');
 const { aInstante } = require('../utils/fechas');
 
 const router = express.Router();
@@ -50,13 +50,19 @@ router.get('/', verificarToken, consultan, async (req, res) => {
     }
 });
 
-// GET /api/reports/:id/download — descarga el archivo (Excel o PDF)
+// GET /api/reports/:id/download?formato=EXCEL|PDF — descarga el archivo. Sin
+// formato, en el del catálogo (SCRUM-152).
 router.get('/:id/download', verificarToken, consultan, async (req, res) => {
     try {
         if (!/^[1-9]\d*$/.test(req.params.id)) return badRequest(res, 'El id del reporte debe ser un entero positivo.');
         const reporte = buscarReporte(req.params.id);
         if (!reporte) return res.status(404).json({ error: 'Not Found', message: `No existe el reporte ${req.params.id}.` });
-        return await enviarReporte(res, reporte);
+        let formato;
+        if (req.query.formato !== undefined) {
+            formato = String(req.query.formato).trim().toUpperCase();
+            if (!['EXCEL', 'PDF'].includes(formato)) return badRequest(res, 'El formato de descarga debe ser EXCEL o PDF.');
+        }
+        return await enviarReporte(res, conFormato(reporte, formato));
     } catch (error) {
         console.error('[GET /api/reports/:id/download] Error:', error);
         return res.status(500).json({ error: 'Internal Server Error', message: 'Error interno al generar el reporte.' });

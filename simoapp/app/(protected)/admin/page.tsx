@@ -13,6 +13,7 @@
 
 import { useState } from "react";
 import FormularioEmpresa from "@/components/admin/FormularioEmpresa";
+import PrevisualizacionEncabezadoPdf from "@/components/admin/PrevisualizacionEncabezadoPdf";
 import { useEmpresa } from "@/components/shell/EmpresaContext";
 import Button from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";

@@ -152,3 +152,36 @@ export function validarAjuste(
 
   return errores;
 }
+
+// ---------------------------------------------------------------------
+// SCRUM-94 (Camilo, 2026-11-29) — Validaciones del ingreso a Bodega. Los
+// límites son los de POST /api/inventory/entries, que las repite.
+// ---------------------------------------------------------------------
+export const DOCUMENTO_MAXIMO = 100;
+export const OBSERVACION_MAXIMA = 500;
+const CANTIDAD_MAXIMA = 999_999_999;
+const COSTO_MAXIMO = 9_999_999_999.99;
+
+export interface CamposIngreso {
+  cantidadTexto: string;
+  costoTexto: string;
+}
+
+export type CampoIngreso = "cantidad" | "costo";
+
+export function validarIngreso(campos: CamposIngreso, unidadMedida: string): Errores<CampoIngreso> {
+  const errores: Errores<CampoIngreso> = {};
+
+  const errorDeCantidad = errorCantidad(campos.cantidadTexto, unidadMedida, "ingresar");
+  if (errorDeCantidad) errores.cantidad = errorDeCantidad;
+  else if (Number(campos.cantidadTexto) > CANTIDAD_MAXIMA) errores.cantidad = "La cantidad es demasiado alta.";
+
+  const costo = campos.costoTexto.trim();
+  if (costo !== "") {
+    if (!Number.isFinite(Number(costo)) || Number(costo) < 0) errores.costo = "El costo no puede ser negativo.";
+    else if (!/^\d+(\.\d{1,2})?$/.test(costo)) errores.costo = "Máximo 2 decimales.";
+    else if (Number(costo) > COSTO_MAXIMO) errores.costo = "El costo es demasiado alto.";
+  }
+
+  return errores;
+}

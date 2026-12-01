@@ -8,7 +8,7 @@ const path = require('node:path');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcrypt');
 const pool = require('../../src/config/db');
-const { iniciarSesion, PASSWORD_SEED } = require('./sesion');
+const { iniciarSesion, tokenDeCookie, PASSWORD_SEED } = require('./sesion');
 
 const PORT = process.env.TEST_PORT_AUTH || 3996;
 const API = `http://localhost:${PORT}/api`;
@@ -23,13 +23,13 @@ async function peticion(ruta, { metodo = 'GET', cuerpo, token } = {}) {
         headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body: cuerpo ? JSON.stringify(cuerpo) : undefined,
     });
-    return { status: res.status, body: await res.json() };
+    return { status: res.status, body: await res.json(), token: tokenDeCookie(res), cookies: res.headers.getSetCookie() };
 }
 const login = (email, password) => peticion('/auth/login', { metodo: 'POST', cuerpo: { email, password } });
 
 async function preparar() {
     servidor = spawn(process.execPath, [path.join(__dirname, '..', '..', 'index.js')], {
-        env: { ...process.env, PORT: String(PORT) },
+        env: { ...process.env, PORT: String(PORT), APP_VERSION: 'prueba-ci' },
         stdio: ['ignore', 'pipe', 'inherit'],
     });
     await new Promise((resolve, reject) => {
@@ -39,21 +39,48 @@ async function preparar() {
 }
 
 async function limpiar() {
-    await pool.query(`DELETE FROM usuarios WHERE usuario LIKE $1`, [`%${SUFIJO}`]);
-    await pool.end();
-    servidor.kill();
+    // La API se apaga aunque falle la limpieza: si no, la prueba nunca termina
+    try {
+        await pool.query(`DELETE FROM usuarios WHERE usuario LIKE $1`, [`%${SUFIJO}`]);
+    } finally {
+        servidor?.kill();
+        await pool.end();
+    }
 }
+
+// --------------------------------- Estado del servicio (SCRUM-172) ---------------------------------
+
+caso('GET /api/health responde sin sesión con la versión y SIN consultar la base', async () => {
+    // Los monitores lo llaman cada pocos segundos: si consultara la base, Neon
+    // nunca se suspendería y se agotaría la cuota (incidente del 20/11/2026)
+    const { status, body } = await peticion('/health');
+    assert.equal(status, 200);
+    assert.equal(body.status, 'ok');
+    assert.equal(body.version, 'prueba-ci');
+    assert.equal('database' in body, false);
+    assert.equal('db_latency_ms' in body, false);
+});
+
+caso('GET /api/health?db=1 verifica además la conexión a la base', async () => {
+    const { status, body } = await peticion('/health?db=1');
+    assert.equal(status, 200);
+    assert.equal(body.status, 'ok');
+    assert.equal(body.database, 'ok');
+    assert.equal(body.version, 'prueba-ci');
+});
 
 // --------------------------------- Login (SCRUM-16 / CU-01) ---------------------------------
 
-caso('Login devuelve token y user { id, email, rol } con el contrato del frontend', async () => {
-    const { status, body } = await login('ADMIN@simo.local', PASSWORD_SEED);
+caso('Login entrega el token solo en la cookie HttpOnly y user { id, email, rol } (SCRUM-161)', async () => {
+    const { status, body, token, cookies } = await login('ADMIN@simo.local', PASSWORD_SEED);
     assert.equal(status, 200);
-    assert.ok(body.token);
+    assert.ok(token);
+    assert.match(cookies.find((c) => c.startsWith('token=')), /HttpOnly/i);
+    assert.equal(body.token, undefined);
     assert.equal(body.user.email, 'admin@simo.local');
     assert.equal(body.user.rol, 'ADMIN');
     assert.ok(Number.isInteger(body.user.id));
-    const datos = jwt.decode(body.token);
+    const datos = jwt.decode(token);
     assert.equal(datos.id_rol, 1);
     assert.equal(datos.rol, 'ADMIN');
     // RNF-05: la sesión expira a los 30 minutos
@@ -138,8 +165,8 @@ caso('Logout invalida el token: después de cerrar sesión ya no sirve', async (
 });
 
 test('Autenticación y control de acceso', async (t) => {
-    await preparar();
     try {
+        await preparar();
         for (const [nombre, fn] of casos) {
             await t.test(nombre, fn);
         }

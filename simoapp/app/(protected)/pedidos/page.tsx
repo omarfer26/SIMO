@@ -285,9 +285,13 @@ export default function PedidosPage() {
     );
     setPedidoAConvertir(null);
     setAvisoExito(
-      `Pedido #${venta.idPedido} convertido en la venta #${venta.idVenta} · ${formatoMoneda.format(venta.total)} (${venta.metodoPago}).`,
+      `Pedido #${venta.idPedido} convertido en la venta #${venta.idVenta} · ${formatoMoneda.format(venta.total)} (${venta.metodoPago}).` +
+        // SCRUM-73 — La venta ya existe: no se debe convertir otra vez.
+        (venta.falloComprobante
+          ? " No se pudo guardar el comprobante; guárdalo aparte."
+          : ""),
     );
-    setTimeout(() => setAvisoExito(null), 5000);
+    setTimeout(() => setAvisoExito(null), venta.falloComprobante ? 12000 : 5000);
   };
 
   const columnas: ColumnaTabla<Pedido>[] = [

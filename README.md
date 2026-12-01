@@ -266,6 +266,8 @@ Responde `201`:
 - `saldo_coincide: false` marca un movimiento cuyo saldo guardado no cuadra; `producto.consistente` resume la auditoría del producto.
 - Errores: `400` id o fechas inválidas, `404` producto inexistente.
 
+`GET /api/inventory/kardex-audit` (roles `INVENTARIO` / `ADMIN` / `GERENTE`, SCRUM-169) audita todo el Kardex: el saldo de cada producto contra su stock y cada movimiento contra su documento (ventas, anulaciones, pedidos, cancelaciones, compras y ajustes). Responde `{ resumen: { consistente, productos_revisados, movimientos_revisados, productos_inconsistentes, documentos_inconsistentes, observaciones }, productos_inconsistentes: [...], documentos: [ { documento, id_documento, id_producto, sku, ubicacion, problema, esperado, registrado } ] }`, con un máximo de 500 observaciones por lista. La misma auditoría corre todas las noches a las 00:30 y deja una alerta en el registro del servidor si encuentra diferencias.
+
 ### 📝 Pedidos de clientes (SCRUM-81 / HU-10)
 
 > Protegido con JWT. Opera el `VENDEDOR`; el `INVENTARIO` alista y consulta; `GERENTE` y `ADMIN` son de solo lectura (matriz EP-04).
@@ -285,7 +287,7 @@ Responde `201`:
 
 Consulta:
 
-- `GET /api/orders?desde=AAAA-MM-DD&hasta=AAAA-MM-DD&estado=&id_cliente=` → `{ data: [ { id_pedido, nombre_cliente, nombre_usuario, estado, fecha_solicitud, fecha_entrega_pactada, total, vencido, cantidad_productos, ... } ] }` (contrato de la lista del frontend, SCRUM-125), más recientes primero.
+- `GET /api/orders?desde=AAAA-MM-DD&hasta=AAAA-MM-DD&estado=&id_cliente=` → `{ data: [ { id_pedido, nombre_cliente, nombre_usuario, estado, fecha_solicitud, fecha_entrega_pactada, total, vencido, cantidad_productos, ... } ] }` (contrato de la lista del frontend, SCRUM-125), más recientes primero. **Sin `desde`, `hasta` ni `id_cliente`** trae los últimos 180 días más todos los pedidos abiertos, aunque sean más antiguos (SCRUM-168); para pedidos cerrados más viejos se usa el rango de fechas o el historial del cliente.
 - `GET /api/orders/:id` → `{ pedido }` con líneas e historial.
 - Desde `EN_PREPARACION` las líneas del pedido ya no se pueden modificar (lo impide la base de datos).
 
@@ -392,8 +394,8 @@ Cada venta con `NEQUI`, `DAVIPLATA` o `TRANSFERENCIA` (del POS o de un pedido co
 | Método | Ruta | Descripción |
 |---|---|---|
 | GET | `/api/dashboard/metrics` | Ventas del mes y del día, valor del inventario, 5 productos más vendidos, pedidos abiertos y vencidos, pagos por conciliar. `ADMIN`, `GERENTE` |
-| GET | `/api/dashboard/alerts` | Alertas duales: `SURTIR` (Almacén en su mínimo y hay en Bodega) y `COMPRAR` (Bodega en su mínimo). Gerente y Administrador reciben además `pedidos_vencidos`. `ADMIN`, `GERENTE`, `INVENTARIO` |
-| GET | `/api/reports` | Catálogo de reportes `{ data: [ { id_reporte, nombre, descripcion, categoria, formato, periodo, fecha_generacion, tamano_bytes, nombre_archivo } ] }`. `ADMIN`, `GERENTE` |
+| GET | `/api/dashboard/alerts` | Alertas duales: `SURTIR` (Almacén en su mínimo y hay en Bodega) y `COMPRAR` (Bodega en su mínimo). Gerente y Administrador reciben además `pedidos_vencidos` (los 100 más atrasados) y `total_pedidos_vencidos`. `ADMIN`, `GERENTE`, `INVENTARIO` |
+| GET | `/api/reports` | Catálogo de reportes `{ data: [ { id_reporte, nombre, descripcion, categoria, formato, periodo, fecha_generacion, tamano_bytes, nombre_archivo } ] }`. Responde al instante: los archivos se generan en segundo plano y al descargarlos; uno aún no generado llega con `tamano_bytes: null`. `ADMIN`, `GERENTE` |
 | GET | `/api/reports/:id/download` | Descarga el Excel o PDF, generado con los datos del momento y los datos de la empresa en el encabezado |
 | GET | `/api/audit?desde=&hasta=&accion=` | Log de auditoría `{ data: [ { id_log, fecha, nombre_usuario, nombre_autorizador, accion, entidad, id_entidad, justificacion, datos_anteriores, datos_nuevos, direccion_ip } ] }`. Solo lectura. `ADMIN`, `GERENTE` |
 
@@ -402,5 +404,9 @@ Cada venta con `NEQUI`, `DAVIPLATA` o `TRANSFERENCIA` (del POS o de un pedido co
 
 ## 🚀 Despliegue
 
-El despliegue del sistema (PostgreSQL, API, frontend, respaldos diarios y Cloudflare Tunnel) está en la carpeta `deploy/`. Ver `deploy/README.md` para la operación y `deploy/GUIA_EQUIPO.md` para conectarse a la base de datos compartida.
+El despliegue del sistema (PostgreSQL, API, frontend, respaldos diarios y Cloudflare Tunnel) está en la carpeta `deploy/`. Ver `deploy/README.md` para la operación, `deploy/DRP.md` para el plan de recuperación ante desastres (respaldos, restauración verificada, RPO/RTO) y `deploy/GUIA_EQUIPO.md` para conectarse a la base de datos compartida.
+
+**Integración continua (SCRUM-172):** cada Pull Request ejecuta en GitHub Actions las 251 pruebas SQL, las pruebas de integración y unitarias de la API y la compilación del frontend; al llegar a `main` se aplican las migraciones en Neon, se audita el inventario y se despliega la API (`.github/workflows/ci.yml`, detalles en `deploy/README.md`).
+
+**Producción con Docker (SCRUM-173):** la API se publica en Render con la imagen de `backend/Dockerfile` (`render.yaml`) enlazada a Neon; `docker-compose.prod.yml` levanta esa misma imagen en cualquier servidor y aplica las migraciones (perfil `migraciones`). En producción `JWT_SECRET` es obligatoria.
 ```

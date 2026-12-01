@@ -20,13 +20,19 @@
 //  - Si algo no cumple, NO se llama a la API.
 //  - Si la API rechaza el producto (p. ej. SKU repetido), el error sale en
 //    el campo o arriba del formulario, y ya no aparece "¡Éxito!" por error.
+//
+// SCRUM-30 (Camilo, 2026-11-29) — El mismo formulario también edita:
+// /formuProductos crea y /formuProductos?id=12 edita el producto 12 (se llega
+// con "Editar" en el catálogo). Al editar se manda solo lo que cambió.
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useProductos } from "@/components/catalogo/ProductosContext";
-import { CATEGORIAS } from "@/components/catalogo/tipos";
+import AvisoCatalogoSinConexion from "@/components/catalogo/AvisoCatalogoSinConexion";
+import { useProductos, type ProductoNuevo } from "@/components/catalogo/ProductosContext";
+import { CATEGORIAS, type Producto } from "@/components/catalogo/tipos";
 import { Modal } from "@/components/ui/Modal";
 import { Spinner } from "@/components/ui/Spinner";
 import {
@@ -51,6 +57,27 @@ const VALORES_INICIALES: ProductoFormulario = {
     precioVenta: VACIO_NUMERICO,
     stockMinimo: VACIO_NUMERICO,
 };
+
+function aFormulario(producto: Producto): ProductoFormulario {
+    return {
+        codigo: producto.codigo,
+        nombre: producto.nombre,
+        descripcion: producto.descripcion,
+        categoria: producto.categoria,
+        unidadMedida: producto.unidadMedida,
+        precioCompra: producto.precioCompra,
+        precioVenta: producto.precioVenta,
+        stockMinimo: producto.stockMinimo,
+    };
+}
+
+// SCRUM-30 — Solo los campos distintos a los que tenía el producto al abrir.
+function soloCambios(datos: ProductoValidado, antes: ProductoFormulario): Partial<ProductoNuevo> {
+    const campos = Object.keys(datos) as (keyof ProductoValidado)[];
+    return Object.fromEntries(
+        campos.filter((campo) => datos[campo] !== antes[campo]).map((campo) => [campo, datos[campo]]),
+    );
+}
 
 // SCRUM-155 (Camilo) — Clases del input según tenga error o no: borde rojo
 // si falló la validación, el borde gris de siempre si no.
@@ -82,7 +109,40 @@ function MensajeError({ id, mensaje }: { id: string; mensaje?: string }) {
 }
 
 export default function FormularioProductosPage() {
-    const { agregarProducto } = useProductos();
+    // useSearchParams necesita un Suspense para poder compilar la página.
+    return (
+        <Suspense fallback={null}>
+            <CrearOEditar />
+        </Suspense>
+    );
+}
+
+function CrearOEditar() {
+    const id = useSearchParams().get("id");
+    const { productos, origen } = useProductos();
+
+    if (id === null) return <FormularioProducto key="nuevo" />;
+
+    const producto = productos.find((p) => String(p.id) === id);
+    if (producto) return <FormularioProducto key={producto.id} producto={producto} />;
+
+    return (
+        <main className="mx-auto w-full max-w-4xl space-y-4 p-4 md:p-8">
+            <AvisoCatalogoSinConexion queFalta="el producto" />
+            {origen === "cargando" && <p role="status">Cargando producto...</p>}
+            {origen === "backend" && <p role="alert">Ese producto no existe.</p>}
+            <Link href="/catalogo" className="font-medium text-emerald-700 hover:underline dark:text-emerald-400">
+                ← Volver al catálogo
+            </Link>
+        </main>
+    );
+}
+
+function FormularioProducto({ producto }: { producto?: Producto }) {
+    const { agregarProducto, editarProducto } = useProductos();
+    // Se guarda cómo estaba al abrir: el catálogo se actualiza solo cada cierto
+    // tiempo y eso no debe cambiar lo que se está editando.
+    const [inicial, setInicial] = useState(() => (producto ? aFormulario(producto) : VALORES_INICIALES));
     const [showNotification, setShowNotification] = useState(false);
     // Error que no es de un campo puntual (servidor caído, falta de permiso...).
     const [errorGeneral, setErrorGeneral] = useState<string | null>(null);
@@ -92,18 +152,24 @@ export default function FormularioProductosPage() {
         handleSubmit,
         reset,
         setError,
-        formState: { errors, isSubmitting },
+        formState: { errors, isDirty, isSubmitting },
     } = useForm<ProductoFormulario, unknown, ProductoValidado>({
         resolver: zodResolver(esquemaProducto),
         mode: "onTouched",
-        defaultValues: VALORES_INICIALES,
+        defaultValues: inicial,
     });
 
     // Solo se ejecuta si Zod aprobó todo; `datos` ya viene limpio (sin
     // espacios de sobra y con los precios como número).
     const onSubmit = async (datos: ProductoValidado) => {
         setErrorGeneral(null);
-        const resultado = await agregarProducto(datos);
+        const cambios = producto ? soloCambios(datos, inicial) : null;
+        if (cambios && Object.keys(cambios).length === 0) {
+            reset(inicial);
+            return;
+        }
+        const resultado =
+            producto && cambios ? await editarProducto(producto.id, cambios) : await agregarProducto(datos);
 
         if (!resultado.ok) {
             if (resultado.campo) {
@@ -114,12 +180,14 @@ export default function FormularioProductosPage() {
             return;
         }
 
-        reset(VALORES_INICIALES);
+        const siguiente = producto ? datos : VALORES_INICIALES;
+        setInicial(siguiente);
+        reset(siguiente);
         setShowNotification(true);
     };
 
     const limpiar = () => {
-        reset(VALORES_INICIALES);
+        reset(inicial);
         setErrorGeneral(null);
     };
 
@@ -153,20 +221,24 @@ export default function FormularioProductosPage() {
                             </svg>
                         </div>
                         <p className="text-gray-700 dark:text-gray-300">
-                            El producto ha sido añadido correctamente al catálogo.
+                            {producto
+                                ? "Los cambios del producto quedaron guardados."
+                                : "El producto ha sido añadido correctamente al catálogo."}
                         </p>
                     </div>
                 </Modal>
 
                 <div className="mb-6">
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                        <h1 className="text-2xl font-bold text-white">Crear Nuevo Producto</h1>
+                        <h1 className="text-2xl font-bold text-white">
+                            {producto ? "Editar Producto" : "Crear Nuevo Producto"}
+                        </h1>
                         <button
                             type="button"
                             onClick={limpiar}
                             className="px-4 py-2 text-sm font-semibold text-red-600 border border-red-200 rounded-md hover:bg-red-50 focus:outline-none focus:ring-2 focus:ring-red-500 transition-colors"
                         >
-                            Limpiar datos
+                            {producto ? "Deshacer cambios" : "Limpiar datos"}
                         </button>
                     </div>
                     <hr className="mt-4 border-gray-300" />
@@ -180,7 +252,7 @@ export default function FormularioProductosPage() {
                             role="alert"
                             className="rounded-md border border-red-300 bg-red-50 px-4 py-3 text-sm font-medium text-red-700"
                         >
-                            No se pudo crear el producto: {errorGeneral}
+                            No se pudo {producto ? "guardar" : "crear"} el producto: {errorGeneral}
                         </div>
                     )}
 
@@ -339,14 +411,16 @@ export default function FormularioProductosPage() {
                         </Link>
                         <button
                             type="submit"
-                            disabled={isSubmitting}
+                            disabled={isSubmitting || (producto !== undefined && !isDirty)}
                             className="flex items-center gap-2 px-6 py-2 bg-[#3E5E51] text-white font-semibold rounded-md hover:bg-[#5C8371]/80 focus:outline-none focus:ring-2 focus:ring-[#3E5E51] focus:ring-offset-2 transition-colors disabled:opacity-70 disabled:cursor-not-allowed"
                         >
                             {isSubmitting ? (
                                 <>
                                     <Spinner size="sm" color="white" />
-                                    <span>Creando...</span>
+                                    <span>{producto ? "Guardando..." : "Creando..."}</span>
                                 </>
+                            ) : producto ? (
+                                "Guardar cambios"
                             ) : (
                                 "Crear producto"
                             )}

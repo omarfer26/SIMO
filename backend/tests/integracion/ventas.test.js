@@ -67,10 +67,14 @@ async function preparar() {
 }
 
 async function limpiar() {
-    await pool.query(`UPDATE productos SET estado = FALSE WHERE sku LIKE $1`, [`TEST-VTA-%-${SUFIJO}`]);
-    await pool.query(`UPDATE clientes SET estado = FALSE WHERE identificacion LIKE $1`, [`55${SUFIJO}%`]);
-    await pool.end();
-    servidor.kill();
+    // La API se apaga aunque falle la limpieza: si no, la prueba nunca termina
+    try {
+        await pool.query(`UPDATE productos SET estado = FALSE WHERE sku LIKE $1`, [`TEST-VTA-%-${SUFIJO}`]);
+        await pool.query(`UPDATE clientes SET estado = FALSE WHERE identificacion LIKE $1`, [`55${SUFIJO}%`]);
+    } finally {
+        servidor?.kill();
+        await pool.end();
+    }
 }
 
 const nuevoProducto = (letra, extra = {}) => ({
@@ -452,13 +456,27 @@ caso('Reportes: catálogo con el contrato del frontend y descarga en Excel y PDF
         for (const campo of ['id_reporte', 'nombre', 'descripcion', 'categoria', 'formato', 'periodo', 'fecha_generacion', 'tamano_bytes', 'nombre_archivo']) {
             assert.ok(r[campo] !== undefined, `falta ${campo} en ${r.nombre}`);
         }
-        assert.ok(r.tamano_bytes > 0);
+        // El listado no genera archivos (SCRUM-168): sin generar aún, el tamaño llega null
+        assert.ok(r.tamano_bytes === null || r.tamano_bytes > 0, r.nombre);
         const archivo = await api(`/reports/${r.id_reporte}/download`, { token: t.admin, crudo: true });
         assert.equal(archivo.status, 200, r.nombre);
         // Excel es un zip (PK); PDF empieza por %PDF
         assert.equal(archivo.datos.subarray(0, r.formato === 'PDF' ? 4 : 2).toString('latin1'), r.formato === 'PDF' ? '%PDF' : 'PK', r.nombre);
         assert.match(archivo.headers.get('content-disposition'), new RegExp(r.formato === 'PDF' ? '\\.pdf"$' : '\\.xlsx"$'));
     }
+    // SCRUM-152: cada reporte se descarga de verdad en el formato pedido
+    for (const r of body.data) {
+        for (const [formato, firma, extension] of [['PDF', '%PDF', 'pdf'], ['EXCEL', 'PK', 'xlsx']]) {
+            const archivo = await api(`/reports/${r.id_reporte}/download?formato=${formato}`, { token: t.admin, crudo: true });
+            assert.equal(archivo.status, 200, `${r.nombre} en ${formato}`);
+            assert.equal(archivo.datos.subarray(0, firma.length).toString('latin1'), firma, `${r.nombre} en ${formato}`);
+            assert.match(archivo.headers.get('content-disposition'), new RegExp(`\\.${extension}"$`));
+        }
+    }
+    assert.equal((await api('/reports/1/download?formato=WORD', { token: t.admin })).status, 400);
+    // Ya descargados, el listado informa el tamaño real de cada archivo
+    const despues = (await api('/reports', { token: t.gerente })).body.data;
+    assert.ok(despues.every((r) => r.tamano_bytes > 0));
     assert.ok(body.data.every((r) => ['EXCEL', 'PDF'].includes(r.formato)));
     assert.ok((await api('/reports?formato=PDF', { token: t.gerente })).body.data.every((r) => r.formato === 'PDF'));
     assert.equal((await api('/reports/999/download', { token: t.gerente })).status, 404);
@@ -484,8 +502,8 @@ caso('Auditoría GET /api/audit con el contrato del frontend; solo Gerente y Adm
 // Una prueba contenedora con subpruebas: compatible con cualquier Node 18
 // (before/after de node:test solo existen desde 18.8).
 test('Ventas, traslados, pagos, reportes y auditoría', async (t2) => {
-    await preparar();
     try {
+        await preparar();
         for (const [nombre, fn] of casos) {
             await t2.test(nombre, fn);
         }

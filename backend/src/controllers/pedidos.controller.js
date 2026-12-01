@@ -17,6 +17,16 @@ const { aNumero, excedeDecimales, REGEX_ENTERO_POSITIVO } = require('../utils/nu
 
 const ESTADOS = ['REGISTRADO', 'CONFIRMADO', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'CANCELADO'];
 
+// EP-04 (matriz de accesos) — Hasta dónde puede llevar el pedido cada rol: el
+// Vendedor recorre el ciclo completo y el Encargado de Inventario solo alista.
+// Administrador y Gerente solo consultan (la ruta ni siquiera los deja pasar).
+// Es la misma matriz de simoapp/lib/auth/permisos.ts.
+// (Camilo, 2026-11-29) — Se restaura: 3047bdd la había quitado al sincronizar ramas.
+const ESTADOS_POR_ROL = {
+    VENDEDOR: ['CONFIRMADO', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'CANCELADO'],
+    INVENTARIO: ['EN_PREPARACION', 'LISTO'],
+};
+
 // Errores de las reglas de la base (migraciones 004 y 015) -> HTTP
 const ERRORES_PEDIDO = {
     SM002: [409, 'Conflict'],
@@ -227,6 +237,15 @@ async function patchEstadoPedido(req, res) {
         const estado = typeof req.body?.estado === 'string' ? req.body.estado.trim().toUpperCase() : '';
         if (!ESTADOS.includes(estado) || estado === 'REGISTRADO') {
             return badRequest(res, `El estado debe ser uno de: ${ESTADOS.filter((e) => e !== 'REGISTRADO').join(', ')}.`);
+        }
+        const permitidos = ESTADOS_POR_ROL[req.usuario?.rol] || [];
+        if (!permitidos.includes(estado)) {
+            return res.status(403).json({
+                error: 'Forbidden',
+                message: permitidos.length
+                    ? `Su rol solo puede llevar el pedido a ${permitidos.join(', ')}.`
+                    : 'Su rol es de solo lectura en pedidos.',
+            });
         }
         const motivo = req.body?.motivo;
         if (motivo !== undefined && motivo !== null && (typeof motivo !== 'string' || motivo.length > 500)) {

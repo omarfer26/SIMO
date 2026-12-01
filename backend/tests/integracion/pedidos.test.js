@@ -110,10 +110,14 @@ async function preparar() {
 }
 
 async function limpiar() {
-    await pool.query(`UPDATE productos SET estado = FALSE WHERE sku LIKE $1`, [`TEST-PED-%-${SUFIJO}`]);
-    await pool.query(`UPDATE clientes SET estado = FALSE WHERE identificacion LIKE $1`, [`66${SUFIJO}%`]);
-    await pool.end();
-    servidor.kill();
+    // La API se apaga aunque falle la limpieza: si no, la prueba nunca termina
+    try {
+        await pool.query(`UPDATE productos SET estado = FALSE WHERE sku LIKE $1`, [`TEST-PED-%-${SUFIJO}`]);
+        await pool.query(`UPDATE clientes SET estado = FALSE WHERE identificacion LIKE $1`, [`66${SUFIJO}%`]);
+    } finally {
+        servidor?.kill();
+        await pool.end();
+    }
 }
 
 const pedidoValido = () => ({
@@ -487,8 +491,8 @@ caso('Cancelación: solo el Vendedor; /cancelar es alias', async () => {
 // Una prueba contenedora con subpruebas: compatible con cualquier Node 18
 // (before/after de node:test solo existen desde 18.8).
 test('Pedidos (SCRUM-81 / HU-10)', async (t) => {
-    await preparar();
     try {
+        await preparar();
         for (const [nombre, fn] of casos) {
             await t.test(nombre, fn);
         }
