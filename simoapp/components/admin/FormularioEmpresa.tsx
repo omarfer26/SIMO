@@ -204,46 +204,13 @@ export default function FormularioEmpresa({
             />
           </div>
 
-          <InputText
-            id="razonSocial"
-            label="Razón Social"
-            required
-            value={valores.razonSocial}
-            error={errores.razonSocial}
-            onChange={(e) => actualizarCampo("razonSocial", e.target.value)}
-          />
-          <InputText
-            id="nit"
-            label="NIT"
-            required
-            value={valores.nit}
-            error={errores.nit}
-            onChange={(e) => actualizarCampo("nit", e.target.value)}
-          />
-          <InputText
-            id="telefono"
-            label="Teléfono"
-            required
-            value={valores.telefono}
-            error={errores.telefono}
-            onChange={(e) => actualizarCampo("telefono", e.target.value)}
-          />
-          <InputText
-            id="direccion"
-            label="Dirección"
-            required
-            value={valores.direccion}
-            error={errores.direccion}
-            onChange={(e) => actualizarCampo("direccion", e.target.value)}
-          />
-
           {errorGuardar && (
-            <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+            <p role="alert" className="lg:col-span-12 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
               {errorGuardar}
             </p>
           )}
 
-          <div className="flex justify-end gap-3 pt-2">
+          <div className="lg:col-span-12 flex justify-end gap-3 pt-2">
             <Button variant="secondary" onClick={onCerrar}>
               Cancelar
             </Button>
